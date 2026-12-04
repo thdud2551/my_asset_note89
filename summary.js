@@ -1,5 +1,5 @@
 // =========================================================
-// [4. 지출 분석] 전용 모듈 (소비기준 할부 월분할 · 고정비 포함 이체 · 빈 달 제외 추이)
+// [4. 지출 분석] 전용 모듈 (소비기준 할부 월분할 · 고정비 포함 이체 · 카드실적 월간 전용)
 // =========================================================
 const DONUT_PALETTE = [
     '#FF8787', '#FFD43B', '#74C0FC', '#63E6BE', '#B197FC',
@@ -514,12 +514,22 @@ function renderSum3MethodBars(items, totalSpend) {
 }
 
 function renderSum3CardPerf() {
+    const el = document.getElementById('sum3CardPerfList');
+    if (!el) return;
+    const cardBox = el.closest('.box-aqua');
+    const isYear = (sum3Mode === 'year');
+
+    // 카드 실적 달성률은 월간 보기에서만 표시 (연간 보기에서는 숨김)
+    if (cardBox) cardBox.classList.toggle('hidden', isYear);
+    if (isYear) return;
+
     const cards = db.assets
         .filter(a => a.group === 'card' && a.trackPerf !== false && matchesGlobalUser(a.owner))
         .sort((a, b) => (getOwnerRank(a.owner) - getOwnerRank(b.owner)) || compareKorean(a.name, b.name));
-    const el = document.getElementById('sum3CardPerfList');
-    const isYear = (sum3Mode === 'year');
-    document.getElementById('sum3CardPerfPeriod').textContent = isYear ? `${sum3Year}년 연간 누적 기준` : '실적 관리 카드 기준';
+
+    const periodEl = document.getElementById('sum3CardPerfPeriod');
+    if (periodEl) periodEl.textContent = `${sum3Year}년 ${sum3Month}월 실적 기준`;
+
     if (cards.length === 0) {
         el.innerHTML = `<div class="text-xs text-gray-400 py-4 text-center bg-white rounded-xl">실적 달성률을 표시할 카드가 없습니다.<br><span class="text-[11px]">[설정 → 4. 자산·카드·부채]에서 카드별 표시 여부를 설정할 수 있습니다.</span></div>`;
         return;
@@ -527,11 +537,7 @@ function renderSum3CardPerf() {
 
     el.innerHTML = cards.map(c => {
         let periodStart, periodEnd, periodLabel;
-        if (isYear) {
-            periodStart = `${sum3Year}-01-01`;
-            periodEnd = `${sum3Year}-12-31`;
-            periodLabel = `${sum3Year}년 전체`;
-        } else if (c.type === '신용카드' && c.perfBasis === 'billing') {
+        if (c.type === '신용카드' && c.perfBasis === 'billing') {
             const p = getCardBillingPeriod(c, sum3Year, sum3Month);
             periodStart = p.start;
             periodEnd = p.end;
@@ -545,7 +551,7 @@ function renderSum3CardPerf() {
         const spent = db.transactions
             .filter(t => getTypeBehavior(t.type) === 'expense' && resolveToAssetId(t.method) === c.id && t.date >= periodStart && t.date <= periodEnd)
             .reduce((s, t) => s + (Number(t.amount) || 0), 0);
-        const target = (Number(c.targetSpend) || 0) * (isYear ? 12 : 1);
+        const target = Number(c.targetSpend) || 0;
         const pct = target > 0 ? Math.min(100, Math.round((spent / target) * 100)) : 0;
         const remain = Math.max(0, target - spent), achieved = target > 0 && spent >= target;
 
