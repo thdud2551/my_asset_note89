@@ -340,6 +340,15 @@ function openCollapsibleSection(bodyId, btnId, openLabel, scrollTargetId) {
     }
 }
 
+function closeCollapsibleSection(bodyId, btnId, closedLabel) {
+    const body = document.getElementById(bodyId);
+    const btn = document.getElementById(btnId);
+    if (body && !body.classList.contains('hidden')) {
+        body.classList.add('hidden');
+    }
+    if (btn && closedLabel) btn.textContent = closedLabel;
+}
+
 // =========================================================
 // 한국 공휴일(제헌절 포함) & 음력 자동 변환 엔진
 // =========================================================
@@ -742,7 +751,7 @@ function initDropdowns() {
 function switchMainTab(tabId) {
     activeMainTab = tabId;
     document.querySelectorAll('.main-tab-btn').forEach(b => {
-        b.className = "main-tab-btn title-font py-2 sm:py-2.5 text-sm sm:text-base rounded-xl text-center text-gray-500 hover:bg-gray-50 transition whitespace-nowrap";
+        b.className = "main-tab-btn title-font py-2 sm:py-2.5 text-sm sm:text-base rounded-xl text-center text-gray-500 transition whitespace-nowrap";
     });
     const activeBtn = document.getElementById('main-' + tabId);
     if (activeBtn) activeBtn.className = "main-tab-btn title-font py-2 sm:py-2.5 text-sm sm:text-base rounded-xl text-center main-tab-active shadow-sm transition whitespace-nowrap";
@@ -758,6 +767,127 @@ function switchMainTab(tabId) {
     if (tabId === 'tab4' && typeof renderTab4 === 'function') renderTab4();
     if (tabId === 'tab5' && typeof renderTab5 === 'function') renderTab5();
     if (tabId === 'tab6' && typeof renderCloudBackupList === 'function') renderCloudBackupList();
+}
+
+// =========================================================
+// 홈 버튼: 저장된 데이터는 유지하고 화면·필터·접힘·입력창만 초기 상태로 복귀
+// =========================================================
+function goHomeAndResetUI() {
+    const authOverlay = document.getElementById('firebaseAuthOverlay');
+    if (authOverlay && !authOverlay.classList.contains('hidden')) return;
+
+    const now = new Date();
+    const nowY = now.getFullYear();
+    const nowM = now.getMonth() + 1;
+    const nowStr = formatYMD(now);
+    const nowYM = formatYM(nowY, nowM);
+
+    // 1. 열린 팝업 · 상단 사용자 드롭다운 닫기 & 전체 합산 복귀
+    closeCustomModal();
+    closeEditTypeModal();
+    pendingRestoreConfirmFn = null;
+    const userMenu = document.getElementById('globalUserDropdownMenu');
+    if (userMenu) userMenu.classList.add('hidden');
+    selectedGlobalUsers = null;
+
+    // 2. [가계부] 오늘 날짜 · 달력 뷰 · 검색/필터 초기화 · 입력창 비우기
+    viewYear = nowY;
+    viewMonth = nowM;
+    selectedDateStr = nowStr;
+    const listTypeEl = document.getElementById('listTypeFilter');
+    if (listTypeEl) listTypeEl.value = '전체';
+    const listSearchEl = document.getElementById('listSearchInput');
+    if (listSearchEl) listSearchEl.value = '';
+    switchTxViewMode('calendar');
+    const txFormEl = document.getElementById('txForm');
+    if (txFormEl) txFormEl.classList.remove('hidden');
+    const txMobBtn = document.getElementById('txFormMobileToggleBtn');
+    if (txMobBtn) txMobBtn.textContent = '접기 ▲';
+    resetTxForm();
+
+    // 3. [결제·출금] 오늘 날짜 · 달력 뷰 · 통장/검색/필터 · 모바일 카드 목록 기본 접힘
+    cfYear = nowY;
+    cfMonth = nowM;
+    cfSelectedDate = nowStr;
+    cfAccountFilter = '전체';
+    cfHideZeroCards = true;
+    cfCardListMobileOpen = false;
+    const cfStatusEl = document.getElementById('cfListStatusFilter');
+    if (cfStatusEl) cfStatusEl.value = '전체';
+    const cfSearchEl = document.getElementById('cfListSearchInput');
+    if (cfSearchEl) cfSearchEl.value = '';
+    switchCfViewMode('calendar');
+
+    // 4. [정기 지출] 이번 달 · 접힘 상태 · 체크/임시 입력값 · 등록 폼 초기화
+    if (typeof atYear !== 'undefined') atYear = nowY;
+    if (typeof atMonth !== 'undefined') atMonth = nowM;
+    if (typeof atPendingExpandedUsers !== 'undefined') atPendingExpandedUsers = {};
+    if (typeof atAppliedExpandedUsers !== 'undefined') atAppliedExpandedUsers = {};
+    if (typeof atMasterExpandedUsers !== 'undefined') atMasterExpandedUsers = {};
+    if (typeof atSelectedPendingIds !== 'undefined' && atSelectedPendingIds && typeof atSelectedPendingIds.clear === 'function') {
+        atSelectedPendingIds.clear();
+    }
+    if (typeof atExecDrafts !== 'undefined') atExecDrafts = {};
+    if (typeof resetAtForm === 'function') resetAtForm();
+    if (typeof toggleAtForm === 'function') toggleAtForm(false);
+    closeCollapsibleSection('atMasterSectionBody', 'atMasterCollapseBtn', '목록 펼치기 ▼');
+    if (typeof setAtMasterFilter === 'function') setAtMasterFilter('active');
+
+    // 5. [지출 분석] 이번 달 · 월간 · 전체 · 소비 기준 · 소분류 접기
+    if (typeof sum3Year !== 'undefined') sum3Year = nowY;
+    if (typeof sum3Month !== 'undefined') sum3Month = nowM;
+    if (typeof sum3ExpandedCats !== 'undefined') sum3ExpandedCats = {};
+    if (typeof sum3TrendMain !== 'undefined') sum3TrendMain = '';
+    if (typeof sum3TrendSub !== 'undefined') sum3TrendSub = '전체';
+    if (typeof setSum3Mode === 'function') setSum3Mode('month');
+    if (typeof setSum3Nature === 'function') setSum3Nature('all');
+    if (typeof setSum3Basis === 'function') setSum3Basis('consume');
+
+    // 6. [자산 현황] 6개월 추이 · 보유자산/부채 아코디언 기본 접힘
+    if (typeof asset5ExpandedBank !== 'undefined') asset5ExpandedBank = {};
+    if (typeof asset5ExpandedDebt !== 'undefined') asset5ExpandedDebt = {};
+    if (typeof setAsset5TrendMode === 'function') setAsset5TrendMode('6m');
+
+    // 7. [설정] 하위 탭 1번 · 모든 신규 등록 폼/목록/비상 백업/초기화 영역 기본 접힘
+    switchSubTab('sub1');
+    selectAssetTab('bank');
+    settingsAssetExpanded = {};
+    selectedCatType = db.txTypes[0] ? db.txTypes[0].name : '지출';
+    selectedMainCat = Object.keys(db.categories[selectedCatType] || {})[0] || '';
+    resetBankForm();
+    resetCardForm();
+    resetDebtForm();
+    resetAnnivForm();
+    closeCollapsibleSection('bankFormBody', 'bankFormToggleBtn', '+ 신규 등록 ▼');
+    closeCollapsibleSection('cardFormBody', 'cardFormToggleBtn', '+ 신규 등록 ▼');
+    closeCollapsibleSection('debtFormBody', 'debtFormToggleBtn', '+ 신규 등록 ▼');
+    closeCollapsibleSection('annivFormBody', 'annivFormToggleBtn', '+ 신규 등록 ▼');
+    closeCollapsibleSection('annivListSectionBody', 'annivListToggleBtn', '목록 펼치기 ▼');
+    closeCollapsibleSection('localBackupBody', 'localBackupToggleBtn', '펼치기 ▼');
+    closeCollapsibleSection('resetDangerBody', 'resetDangerToggleBtn', '펼치기 ▼');
+    closeCollapsibleSection('addTypeFormWrap', 'addTypeToggleBtn', '+ 추가');
+    closeCollapsibleSection('addMainCatFormWrap', 'addMainCatToggleBtn', '+ 추가');
+    closeCollapsibleSection('addSubCatFormWrap', 'addSubCatToggleBtn', '+ 추가');
+
+    const excelAllRadio = document.querySelector('input[name="excelPeriodType"][value="all"]');
+    if (excelAllRadio) {
+        excelAllRadio.checked = true;
+        toggleExcelRangeBox();
+    }
+    const exS = document.getElementById('excelStartYM');
+    const exE = document.getElementById('excelEndYM');
+    if (exS) exS.value = nowYM;
+    if (exE) exE.value = nowYM;
+
+    if (typeof fbBackupShowAll !== 'undefined') {
+        fbBackupShowAll = false;
+        if (typeof drawCloudBackupListFromCache === 'function') drawCloudBackupListFromCache();
+    }
+
+    // 8. 메인 [가계부] 탭으로 복귀 & 화면 전체 재렌더링 후 최상단 이동
+    switchMainTab('tab1');
+    renderAll();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function renderAll() {
@@ -1000,7 +1130,11 @@ function startEditTx(id) {
     const t = db.transactions.find(x => x.id === id);
     if (!t) return;
     const txFormEl = document.getElementById('txForm');
-    if (txFormEl && txFormEl.classList.contains('hidden')) txFormEl.classList.remove('hidden');
+    if (txFormEl && txFormEl.classList.contains('hidden')) {
+        txFormEl.classList.remove('hidden');
+        const txMobBtn = document.getElementById('txFormMobileToggleBtn');
+        if (txMobBtn) txMobBtn.textContent = '접기 ▲';
+    }
 
     const behavior = getTypeBehavior(t.type);
     const months = Number(t.installmentMonths) || 1;
@@ -1038,6 +1172,8 @@ function resetTxForm() {
     document.getElementById('txAmount').value = '';
     document.getElementById('txIsInstallment').checked = false;
     toggleInstallmentMonths(false);
+    const instSel = document.getElementById('txInstallmentMonths');
+    if (instSel) instSel.value = '3';
     syncTxFormOptions();
 }
 
@@ -2081,9 +2217,15 @@ function closeCustomModal() { document.getElementById('customModal').classList.a
 // =========================================================
 function switchSubTab(subId) {
     document.querySelectorAll('.sub-tab-content').forEach(el => el.classList.add('hidden'));
-    document.getElementById(subId).classList.remove('hidden');
-    document.querySelectorAll('.sub-tab-btn').forEach(btn => btn.className = "sub-tab-btn py-2 sm:py-2.5 px-2 rounded-xl text-xs font-bold text-gray-600 hover:bg-gray-100 transition whitespace-nowrap");
-    document.getElementById('btn-' + subId).className = "sub-tab-btn py-2 sm:py-2.5 px-2 rounded-xl text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300 transition whitespace-nowrap";
+    const targetEl = document.getElementById(subId);
+    if (targetEl) targetEl.classList.remove('hidden');
+    document.querySelectorAll('.sub-tab-btn').forEach(btn => {
+        btn.className = "sub-tab-btn py-2 sm:py-2.5 px-2 rounded-xl text-xs font-bold text-gray-600 transition whitespace-nowrap";
+    });
+    const activeBtn = document.getElementById('btn-' + subId);
+    if (activeBtn) {
+        activeBtn.className = "sub-tab-btn sub-tab-active py-2 sm:py-2.5 px-2 rounded-xl text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300 transition whitespace-nowrap";
+    }
 }
 
 function renderAllSettings() {

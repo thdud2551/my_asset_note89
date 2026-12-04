@@ -8,6 +8,34 @@
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Jua&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="themes.css">
+  <style>
+    /* 상위 메뉴 · 설정 하위 메뉴 마우스 오버 가독성 개선 (5개 테마별 최적화) */
+    .main-tab-btn:not(.main-tab-active):hover,
+    .sub-tab-btn:not(.sub-tab-active):hover {
+      background-color: #FEF3C7 !important;
+      color: #78350F !important;
+    }
+    html[data-theme="mono"] .main-tab-btn:not(.main-tab-active):hover,
+    html[data-theme="mono"] .sub-tab-btn:not(.sub-tab-active):hover {
+      background-color: #E5E7EB !important;
+      color: #111827 !important;
+    }
+    html[data-theme="sage"] .main-tab-btn:not(.main-tab-active):hover,
+    html[data-theme="sage"] .sub-tab-btn:not(.sub-tab-active):hover {
+      background-color: #DCFCE7 !important;
+      color: #14532D !important;
+    }
+    html[data-theme="sky"] .main-tab-btn:not(.main-tab-active):hover,
+    html[data-theme="sky"] .sub-tab-btn:not(.sub-tab-active):hover {
+      background-color: #DBEAFE !important;
+      color: #1E3A8A !important;
+    }
+    html[data-theme="dark"] .main-tab-btn:not(.main-tab-active):hover,
+    html[data-theme="dark"] .sub-tab-btn:not(.sub-tab-active):hover {
+      background-color: #2D333F !important;
+      color: #F3F4F6 !important;
+    }
+  </style>
 </head>
 <body>
 
@@ -45,11 +73,16 @@
     </div>
   </div>
 
-  <!-- 상단 헤더 (사용자 멀티 선택 드롭다운 적용) -->
+  <!-- 상단 헤더 (메인 제목 홈 버튼 + 사용자 멀티 선택 드롭다운) -->
   <header class="theme-header py-3 px-4 sm:py-4 sm:px-6 mb-4 sm:mb-6 shadow-sm">
     <div class="max-w-6xl mx-auto flex justify-between items-center gap-2">
       <div class="flex items-center gap-2 min-w-0">
-        <h1 id="headerAppTitle" class="title-font theme-title text-xl sm:text-3xl tracking-wide whitespace-nowrap truncate">나만의 자산노트</h1>
+        <button type="button" onclick="goHomeAndResetUI()" title="홈으로 이동 (화면·필터 초기화)" class="flex items-center gap-1.5 min-w-0 text-left rounded-xl px-1.5 py-0.5 -ml-1.5 transition cursor-pointer hover:opacity-80 active:scale-[0.98] focus:outline-none">
+          <svg class="w-4 h-4 sm:w-5 sm:h-5 shrink-0 theme-title opacity-85" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5M5.25 9.75V20.25h4.5v-6h4.5v6h4.5V9.75"/>
+          </svg>
+          <h1 id="headerAppTitle" class="title-font theme-title text-xl sm:text-3xl tracking-wide whitespace-nowrap truncate">나만의 자산노트</h1>
+        </button>
         <span id="syncStatusBadge" class="text-[10px] sm:text-[11px] px-2 py-0.5 rounded-lg border font-bold whitespace-nowrap bg-gray-100 text-gray-600 border-gray-200">대기 중</span>
       </div>
       <div class="flex items-center space-x-1.5 sm:space-x-2 shrink-0">
@@ -70,11 +103,11 @@
   <nav id="mainNavBar" class="hidden max-w-6xl mx-auto px-3 sm:px-4 mb-4 sm:mb-6">
     <div class="grid grid-cols-3 md:grid-cols-6 gap-1.5 sm:gap-2 bg-white p-1.5 sm:p-2 rounded-2xl shadow-sm border border-gray-200">
       <button onclick="switchMainTab('tab1')" id="main-tab1" class="main-tab-btn title-font py-2 sm:py-2.5 text-sm sm:text-base rounded-xl text-center main-tab-active shadow-sm transition whitespace-nowrap">가계부</button>
-      <button onclick="switchMainTab('tab2')" id="main-tab2" class="main-tab-btn title-font py-2 sm:py-2.5 text-sm sm:text-base rounded-xl text-center text-gray-500 hover:bg-gray-50 transition whitespace-nowrap">결제·출금</button>
-      <button onclick="switchMainTab('tab4')" id="main-tab4" class="main-tab-btn title-font py-2 sm:py-2.5 text-sm sm:text-base rounded-xl text-center text-gray-500 hover:bg-gray-50 transition whitespace-nowrap">정기 지출</button>
-      <button onclick="switchMainTab('tab3')" id="main-tab3" class="main-tab-btn title-font py-2 sm:py-2.5 text-sm sm:text-base rounded-xl text-center text-gray-500 hover:bg-gray-50 transition whitespace-nowrap">지출 분석</button>
-      <button onclick="switchMainTab('tab5')" id="main-tab5" class="main-tab-btn title-font py-2 sm:py-2.5 text-sm sm:text-base rounded-xl text-center text-gray-500 hover:bg-gray-50 transition whitespace-nowrap">자산 현황</button>
-      <button onclick="switchMainTab('tab6')" id="main-tab6" class="main-tab-btn title-font py-2 sm:py-2.5 text-sm sm:text-base rounded-xl text-center text-gray-500 hover:bg-gray-50 transition whitespace-nowrap">설정</button>
+      <button onclick="switchMainTab('tab2')" id="main-tab2" class="main-tab-btn title-font py-2 sm:py-2.5 text-sm sm:text-base rounded-xl text-center text-gray-500 transition whitespace-nowrap">결제·출금</button>
+      <button onclick="switchMainTab('tab4')" id="main-tab4" class="main-tab-btn title-font py-2 sm:py-2.5 text-sm sm:text-base rounded-xl text-center text-gray-500 transition whitespace-nowrap">정기 지출</button>
+      <button onclick="switchMainTab('tab3')" id="main-tab3" class="main-tab-btn title-font py-2 sm:py-2.5 text-sm sm:text-base rounded-xl text-center text-gray-500 transition whitespace-nowrap">지출 분석</button>
+      <button onclick="switchMainTab('tab5')" id="main-tab5" class="main-tab-btn title-font py-2 sm:py-2.5 text-sm sm:text-base rounded-xl text-center text-gray-500 transition whitespace-nowrap">자산 현황</button>
+      <button onclick="switchMainTab('tab6')" id="main-tab6" class="main-tab-btn title-font py-2 sm:py-2.5 text-sm sm:text-base rounded-xl text-center text-gray-500 transition whitespace-nowrap">설정</button>
     </div>
   </nav>
 
@@ -113,7 +146,7 @@
             <h2 id="txFormTitle" class="title-font text-lg sm:text-xl text-amber-900">내역 입력</h2>
             <div class="flex items-center gap-2">
               <button type="button" onclick="resetTxForm()" id="txCancelEditBtn" class="hidden text-xs font-bold text-gray-500 underline">수정 취소</button>
-              <button type="button" onclick="const f=document.getElementById('txForm'); const isH=f.classList.toggle('hidden'); this.textContent=isH?'입력창 펼치기 ▼':'접기 ▲';" class="lg:hidden px-2.5 py-1 bg-white/80 border border-amber-300 rounded-lg text-[11px] font-bold text-amber-900 whitespace-nowrap">접기 ▲</button>
+              <button type="button" id="txFormMobileToggleBtn" onclick="const f=document.getElementById('txForm'); const isH=f.classList.toggle('hidden'); this.textContent=isH?'입력창 펼치기 ▼':'접기 ▲';" class="lg:hidden px-2.5 py-1 bg-white/80 border border-amber-300 rounded-lg text-[11px] font-bold text-amber-900 whitespace-nowrap">접기 ▲</button>
             </div>
           </div>
           <form id="txForm" onsubmit="handleTxSubmit(event)" class="space-y-3 lg:block">
@@ -486,7 +519,7 @@
                 </div>
               </div>
 
-              <!-- 신용카드 할부 적용 체크박스 (가계부 입력창과 통일) -->
+              <!-- 신용카드 할부 적용 체크박스 -->
               <div id="atInstallmentWrap" class="hidden bg-white p-3 rounded-xl border border-pink-200 space-y-2">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                   <label class="flex items-center space-x-1.5 text-xs cursor-pointer">
@@ -826,12 +859,12 @@
     <!-- [6. 설정] 메인 섹션 -->
     <section id="tab6" class="hidden space-y-5 sm:space-y-6">
       <div class="bg-white p-1.5 sm:p-2 rounded-2xl shadow-sm border border-gray-200 grid grid-cols-2 md:grid-cols-6 gap-1.5">
-        <button onclick="switchSubTab('sub1')" id="btn-sub1" class="sub-tab-btn py-2 sm:py-2.5 px-2 rounded-xl text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300 transition whitespace-nowrap">1. 기본 화면 설정</button>
-        <button onclick="switchSubTab('sub2')" id="btn-sub2" class="sub-tab-btn py-2 sm:py-2.5 px-2 rounded-xl text-xs font-bold text-gray-600 hover:bg-gray-100 transition whitespace-nowrap">2. 사용자 관리</button>
-        <button onclick="switchSubTab('sub3')" id="btn-sub3" class="sub-tab-btn py-2 sm:py-2.5 px-2 rounded-xl text-xs font-bold text-gray-600 hover:bg-gray-100 transition whitespace-nowrap">3. 구분·카테고리</button>
-        <button onclick="switchSubTab('sub4')" id="btn-sub4" class="sub-tab-btn py-2 sm:py-2.5 px-2 rounded-xl text-xs font-bold text-gray-600 hover:bg-gray-100 transition whitespace-nowrap">4. 자산·카드·부채</button>
-        <button onclick="switchSubTab('sub6')" id="btn-sub6" class="sub-tab-btn py-2 sm:py-2.5 px-2 rounded-xl text-xs font-bold text-gray-600 hover:bg-gray-100 transition whitespace-nowrap">5. 기념일 관리</button>
-        <button onclick="switchSubTab('sub5'); if(typeof renderCloudBackupList==='function') renderCloudBackupList();" id="btn-sub5" class="sub-tab-btn py-2 sm:py-2.5 px-2 rounded-xl text-xs font-bold text-gray-600 hover:bg-gray-100 transition whitespace-nowrap">6. 백업·초기화</button>
+        <button onclick="switchSubTab('sub1')" id="btn-sub1" class="sub-tab-btn sub-tab-active py-2 sm:py-2.5 px-2 rounded-xl text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300 transition whitespace-nowrap">1. 기본 화면 설정</button>
+        <button onclick="switchSubTab('sub2')" id="btn-sub2" class="sub-tab-btn py-2 sm:py-2.5 px-2 rounded-xl text-xs font-bold text-gray-600 transition whitespace-nowrap">2. 사용자 관리</button>
+        <button onclick="switchSubTab('sub3')" id="btn-sub3" class="sub-tab-btn py-2 sm:py-2.5 px-2 rounded-xl text-xs font-bold text-gray-600 transition whitespace-nowrap">3. 구분·카테고리</button>
+        <button onclick="switchSubTab('sub4')" id="btn-sub4" class="sub-tab-btn py-2 sm:py-2.5 px-2 rounded-xl text-xs font-bold text-gray-600 transition whitespace-nowrap">4. 자산·카드·부채</button>
+        <button onclick="switchSubTab('sub6')" id="btn-sub6" class="sub-tab-btn py-2 sm:py-2.5 px-2 rounded-xl text-xs font-bold text-gray-600 transition whitespace-nowrap">5. 기념일 관리</button>
+        <button onclick="switchSubTab('sub5'); if(typeof renderCloudBackupList==='function') renderCloudBackupList();" id="btn-sub5" class="sub-tab-btn py-2 sm:py-2.5 px-2 rounded-xl text-xs font-bold text-gray-600 transition whitespace-nowrap">6. 백업·초기화</button>
       </div>
 
       <!-- [하위 1] 기본 화면 및 테마 설정 -->
