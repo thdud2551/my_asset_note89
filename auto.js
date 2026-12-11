@@ -209,32 +209,6 @@ function getMonthlyFixedExpenseHint() {
         }, 0);
 }
 
-function getAnnualSpecificExpenseTotal(year) {
-    const yStr = String(year);
-    let total = 0;
-    (db.autoTransfers || []).forEach(at => {
-        if (at.active === false || at.cycleType !== 'specific') return;
-        if (getTypeBehavior(at.type) !== 'expense' && !at.includeInExpense) return;
-        if (!matchesGlobalUser(at.user)) return;
-        const months = Array.isArray(at.months) ? at.months : [];
-        months.forEach(m => {
-            const ym = formatYM(year, m);
-            if (at.startYM && ym < at.startYM) return;
-            if (at.endYM && ym > at.endYM) return;
-            const exp = getExpectedAmountForAutoItem(at, year, m);
-            if (exp.amount) {
-                total += exp.amount;
-            } else {
-                const latest = db.transactions
-                    .filter(t => t.autoTransferId === at.id && t.date.slice(0, 4) <= yStr)
-                    .sort((a, b) => b.date.localeCompare(a.date))[0];
-                if (latest) total += Number(latest.amount) || 0;
-            }
-        });
-    });
-    return total;
-}
-
 // =========================================================
 // [3. 정기 지출] 월별 데이터 계산 · 화면 렌더링
 // =========================================================
@@ -366,16 +340,18 @@ function renderTab4() {
     const appliedTxIds = new Set(dueItems.filter(x => x.applied).map(x => x.applied.id));
     const instFollowups = getAutoInstallmentFollowupsForMonth(atYear, atMonth, appliedTxIds);
 
-    let sumFixedExp = 0, sumTransfer = 0, sumIncludedTransfer = 0, doneCount = 0;
+    let sumFixedExp = 0, sumTransfer = 0, sumIncludedTransfer = 0, sumSpecificExp = 0, doneCount = 0;
     dueItems.forEach(({ at, applied, displayAmount }) => {
         const b = getTypeBehavior(at.type);
         if (b === 'expense') {
             sumFixedExp += displayAmount;
+            if (at.cycleType === 'specific') sumSpecificExp += displayAmount;
         } else if (b === 'transfer' || b === 'voucher') {
             sumTransfer += displayAmount;
             if (at.includeInExpense) {
                 sumFixedExp += displayAmount;
                 sumIncludedTransfer += displayAmount;
+                if (at.cycleType === 'specific') sumSpecificExp += displayAmount;
             }
         }
         if (applied) doneCount++;
@@ -385,15 +361,29 @@ function renderTab4() {
     instFollowups.forEach(it => {
         sumFixedExp += it.displayAmount;
         doneCount++;
+        const origAt = (db.autoTransfers || []).find(a => a.id === it.tx.autoTransferId);
+        if (origAt && origAt.cycleType === 'specific') {
+            sumSpecificExp += it.displayAmount;
+        }
     });
 
     const totalItemCount = dueItems.length + instFollowups.length;
-    const annualSpec = getAnnualSpecificExpenseTotal(atYear);
     document.getElementById('atSumExpense').textContent = `${sumFixedExp.toLocaleString()}원`;
+
+    // 해당 월에 실제 포함된 항목만 보조 문구로 표시 (없는 달에는 숨김)
     const hintParts = [];
     if (sumIncludedTransfer > 0) hintParts.push(`고정비 포함 이체 ${sumIncludedTransfer.toLocaleString()}원 포함`);
-    if (annualSpec > 0) hintParts.push(`연간 세금·보험 ${annualSpec.toLocaleString()}원 (월 ${Math.round(annualSpec / 12).toLocaleString()}원)`);
-    document.getElementById('atSumAnnualHint').textContent = hintParts.length > 0 ? hintParts.join(' · ') : '등록된 연간 세금·보험 없음';
+    if (sumSpecificExp > 0) hintParts.push(`특정월(세금·보험) ${sumSpecificExp.toLocaleString()}원 포함`);
+    const annualHintEl = document.getElementById('atSumAnnualHint');
+    if (annualHintEl) {
+        if (hintParts.length > 0) {
+            annualHintEl.textContent = hintParts.join(' · ');
+            annualHintEl.classList.remove('hidden');
+        } else {
+            annualHintEl.textContent = '';
+            annualHintEl.classList.add('hidden');
+        }
+    }
 
     document.getElementById('atSumTransfer').textContent = `${sumTransfer.toLocaleString()}원`;
     document.getElementById('atSumStatus').textContent = `${doneCount} / ${totalItemCount}건 완료`;
@@ -446,13 +436,15 @@ function buildAtItemBadgesHtml(at, sched, applied, exp, ym) {
 function buildAtExecInstSelectHtml(at, selectedInstMonths, ym) {
     const b = getTypeBehavior(at.type);
     const asset = findAsset(at.method);
-    if (b !== 'expense' || !asset || asset.type !== '신용카드') return '';
+    if (b !== 'expense' || !asset || asset.type !== '신용카드') {
+        return `<span class="hidden sm:inline-flex w-[78px] justify-center items-center text-gray-300 text-xs select-none" aria-hidden="true">-</span>`;
+    }
     const curM = Number(selectedInstMonths) || 1;
     let opts = `<option value="1" ${curM === 1 ? 'selected' : ''}>일시불</option>`;
     for (let m = 2; m <= 36; m++) {
         opts += `<option value="${m}" ${curM === m ? 'selected' : ''}>${m}개월</option>`;
     }
-    return `<select id="atExecInst_${at.id}" onchange="updateAtExecDraft('${ym}', '${at.id}', 'instMonths', Number(this.value))" title="신용카드 할부 개월 수" class="p-1.5 bg-pink-50/50 border border-pink-200 rounded-xl text-xs font-bold text-pink-900">${opts}</select>`;
+    return `<select id="atExecInst_${at.id}" onchange="updateAtExecDraft('${ym}', '${at.id}', 'instMonths', Number(this.value))" title="신용카드 할부 개월 수" class="w-[78px] p-1.5 bg-pink-50/50 border border-pink-200 rounded-xl text-xs font-bold text-pink-900">${opts}</select>`;
 }
 
 function renderAtMonthlyExecutionList(dueItems, instFollowups, ym) {
@@ -557,7 +549,7 @@ function renderAtMonthlyExecutionList(dueItems, instFollowups, ym) {
                                     </div>
                                 </div>
                                 <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 ml-auto">
-                                    <input type="date" id="atExecDate_${at.id}" value="${draft.date}" onchange="updateAtExecDraft('${ym}', '${at.id}', 'date', this.value)" class="p-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold">
+                                    <input type="date" id="atExecDate_${at.id}" value="${draft.date}" onchange="updateAtExecDraft('${ym}', '${at.id}', 'date', this.value)" class="w-[132px] p-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold">
                                     ${instSelectHtml}
                                     <input type="text" inputmode="numeric" id="atExecAmt_${at.id}" onfocus="if(this.value==='0') { this.value=''; updateAtExecDraft('${ym}', '${at.id}', 'amountStr', ''); }" oninput="formatCommaInput(this); updateAtExecDraft('${ym}', '${at.id}', 'amountStr', this.value)" value="${draft.amountStr}" placeholder="금액 입력" class="w-28 p-1.5 bg-white border border-orange-300 rounded-xl text-xs font-bold text-right">
                                     <button onclick="applySingleAutoTransfer('${at.id}')" class="px-3 py-1.5 btn-orange rounded-xl text-xs shadow-sm whitespace-nowrap">반영</button>
