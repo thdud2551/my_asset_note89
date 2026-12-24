@@ -1,5 +1,5 @@
 // =========================================================
-// [3. 정기 지출] 전용 모듈 (방식 A 사전이체 선반영 · 미반영/반영완료 통합검색 · 비고 · 할부 월분할)
+// [3. 정기 지출] 전용 모듈 (사전이체 미니팝업 · 올림이체 · 미반영/반영완료 통합검색 · 비고 · 할부 월분할)
 // =========================================================
 let atYear = todayObj.getFullYear();
 let atMonth = todayObj.getMonth() + 1;
@@ -92,7 +92,7 @@ function getScheduledPreTransferDate(at, year, month) {
     return makeClampedDate(year, month, 0, day);
 }
 
-// 해당 월에 이미 반영된 사전 계좌이동 거래 조회 (방식 A 선반영 포함)
+// 해당 월에 이미 반영된 사전 계좌이동 거래 조회 (선반영 포함)
 function findPreTransferTxForAutoItem(atId, ym) {
     return (db.transactions || []).find(t =>
         t.isPreTransfer && (
@@ -223,20 +223,17 @@ function getExpectedAmountForAutoItem(at, year, month) {
     const applied = findAppliedTxForAutoItem(at.id, ym);
     if (applied) return { amount: Number(applied.amount), source: 'applied', prevMonthAmount: null };
 
-    // 사전이체를 먼저 반영해 둔 경우, 이체한 금액을 출금 예정 금액 기본값으로 자동 채움
     const preTx = findPreTransferTxForAutoItem(at.id, ym);
     if (at.amountType === 'variable') {
         const prevMonthAmt = findPrevMonthAmountForAutoItem(at.id, year, month);
+        const prevYearAmt = findPrevYearAmountForAutoItem(at.id, year, month);
+        if (prevYearAmt !== null) return { amount: prevYearAmt, source: 'prevYear', prevMonthAmount: prevMonthAmt };
         if (preTx && Number(preTx.amount) > 0) {
             return { amount: Number(preTx.amount), source: 'preTransfer', prevMonthAmount: prevMonthAmt };
         }
-        const prevYearAmt = findPrevYearAmountForAutoItem(at.id, year, month);
-        if (prevYearAmt !== null) return { amount: prevYearAmt, source: 'prevYear', prevMonthAmount: prevMonthAmt };
         return { amount: null, source: 'blank', prevMonthAmount: prevMonthAmt };
     }
-    if (preTx && Number(preTx.amount) > 0) {
-        return { amount: Number(preTx.amount), source: 'preTransfer', prevMonthAmount: null };
-    }
+    // 고정 금액형은 천원·만원 올림 사전이체를 하더라도 본 출금 금액(원래 고정 금액) 유지
     return { amount: Number(at.amount) || 0, source: 'fixed', prevMonthAmount: null };
 }
 
@@ -578,7 +575,7 @@ function buildAtItemBadgesHtml(at, sched, applied, exp, ym, preTx = null) {
     const preInfo = getPreTransferInfoForAt(at);
 
     const preBadge = (!applied && preTx)
-        ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">이체완료 ${preTx.date.slice(5).replace('-', '/')}</span>`
+        ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">이체완료 ${preTx.date.slice(5).replace('-', '/')} · ${Number(preTx.amount).toLocaleString()}원</span>`
         : (preInfo ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold">사전이체</span>` : '');
 
     return [
@@ -622,13 +619,11 @@ function renderAtMonthlyExecutionList(dueItems, instFollowups, ym) {
     const allPendingItems = dueItems.filter(x => !x.applied);
     const allAppliedDueItems = dueItems.filter(x => !!x.applied);
 
-    // 월 전체 미반영 목록 기준으로 유효하지 않은 선택 ID만 정리
     const validPendingSet = new Set(allPendingItems.map(x => x.at.id));
     Array.from(atSelectedPendingIds).forEach(id => {
         if (!validPendingSet.has(id)) atSelectedPendingIds.delete(id);
     });
 
-    // 검색어 필터 적용 (미반영 · 반영완료 동시 필터링)
     const pendingItems = execKeyword
         ? allPendingItems.filter(x => matchesAtExecKeyword(x.at, execKeyword))
         : allPendingItems;
@@ -682,7 +677,7 @@ function renderAtMonthlyExecutionList(dueItems, instFollowups, ym) {
     }
 
     // ---------------------------------------------------------
-    // 1) 미반영 목록 (사용자별 기본 접힘 · 검색 시 자동 펼침 · 방식 A 사전이체 선반영)
+    // 1) 미반영 목록 (방식 2: 간결한 카드 + 미니팝업 사전이체 + 완료 시 이체일·이체금액 표시)
     // ---------------------------------------------------------
     let pendingHtml = '';
     const indeterminateUserChkIds = [];
@@ -730,21 +725,23 @@ function renderAtMonthlyExecutionList(dueItems, instFollowups, ym) {
                                 <div class="w-full pt-2 mt-1 border-t border-emerald-100 flex flex-wrap justify-between items-center gap-2 text-[11px] bg-emerald-50/60 px-2.5 py-1.5 rounded-xl">
                                     <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
                                         <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px] shrink-0">사전이체 완료</span>
-                                        <span class="font-bold text-emerald-900 whitespace-nowrap">${preTx.date}</span>
-                                        <span class="font-bold text-gray-800 whitespace-nowrap">${Number(preTx.amount).toLocaleString()}원</span>
+                                        <span class="font-bold text-emerald-900 whitespace-nowrap">이체일 ${preTx.date}</span>
+                                        <span class="text-emerald-300">|</span>
+                                        <span class="font-bold text-emerald-900 whitespace-nowrap">이체금액 ${Number(preTx.amount).toLocaleString()}원</span>
                                         <span class="text-gray-500 truncate">(${escHtml(getAssetLabel(preTx.method))} → ${escHtml(getAssetLabel(preTx.targetAsset))})</span>
                                     </div>
                                     <button type="button" onclick="cancelPreTransferOnly('${preTx.id}')" class="px-2 py-1 bg-white hover:bg-red-50 border border-red-200 text-red-600 rounded-lg text-[10px] font-bold whitespace-nowrap ml-auto shrink-0">이체 취소</button>
                                 </div>`;
                         } else if (preInfo) {
+                            const preDayTxt = preInfo.day === 31 ? '말일' : `${preInfo.day}일`;
                             preTransferBarHtml = `
                                 <div class="w-full pt-2 mt-1 border-t border-blue-100 flex flex-wrap justify-between items-center gap-2 text-[11px] bg-blue-50/50 px-2.5 py-1.5 rounded-xl">
-                                    <span class="text-blue-900 font-bold truncate">사전이체: ${escHtml(getAssetLabel(preInfo.fromId))} → ${escHtml(getAssetLabel(preInfo.targetId))}</span>
-                                    <div class="flex items-center gap-1.5 ml-auto shrink-0">
-                                        <span class="text-blue-700 font-bold">이체일</span>
-                                        <input type="date" id="atExecPreDate_${at.id}" value="${draft.preTransferDate}" onchange="updateAtExecDraft('${ym}', '${at.id}', 'preTransferDate', this.value)" class="w-[132px] p-1 bg-white border border-blue-200 rounded-lg text-xs font-bold text-blue-900">
-                                        <button type="button" onclick="applyPreTransferOnly('${at.id}')" title="출금 전에 사전 계좌이동만 먼저 가계부에 기록합니다" class="px-2.5 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-[11px] font-bold whitespace-nowrap shadow-sm">이체 반영</button>
+                                    <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                        <span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px] shrink-0">사전이체</span>
+                                        <span class="text-blue-900 font-bold whitespace-nowrap">매월 ${preDayTxt}</span>
+                                        <span class="text-gray-600 truncate">${escHtml(getAssetLabel(preInfo.fromId))} → ${escHtml(getAssetLabel(preInfo.targetId))}</span>
                                     </div>
+                                    <button type="button" onclick="openPreTransferModal('${at.id}')" title="이체 날짜와 금액을 입력해 사전이체만 먼저 반영합니다" class="px-2.5 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-[11px] font-bold whitespace-nowrap shadow-sm ml-auto shrink-0">이체 반영</button>
                                 </div>`;
                         }
 
@@ -973,8 +970,8 @@ function createPreTransferTxRecord(at, preInfo, preTransferDate, amount, ym, lin
     return txId;
 }
 
-// 방식 A: 실제 출금일 전에 사전 계좌이동만 먼저 가계부에 즉시 기록
-function applyPreTransferOnly(atId) {
+// 방식 2: 사전이체 미니 팝업 (이체일·이체금액 별도 입력 + 천원/만원 올림 빠른 버튼)
+function openPreTransferModal(atId) {
     const at = db.autoTransfers.find(a => a.id === atId);
     if (!at) return;
     const preInfo = getPreTransferInfoForAt(at);
@@ -985,13 +982,104 @@ function applyPreTransferOnly(atId) {
     if (findPreTransferTxForAutoItem(atId, ym)) return alert('이미 이번 달 사전이체가 반영된 항목입니다.');
 
     const { preTransferDate, amount } = resolveExecInputValues(at, ym);
-    if (!preTransferDate) return alert('사전이체 날짜를 확인해 주세요.');
-    if (amount <= 0) return alert('사전이체할 금액을 먼저 1원 이상 입력해 주세요.');
+    const defaultDate = preTransferDate || formatYMD(new Date());
+    const baseAmt = amount > 0 ? amount : 0;
 
-    createPreTransferTxRecord(at, preInfo, preTransferDate, amount, ym, '');
-    updateAtExecDraft(ym, atId, 'amountStr', formatNumberToInput(amount));
-    updateAtExecDraft(ym, atId, 'preTransferDate', preTransferDate);
+    openCustomModal(`
+        <div class="flex justify-between items-start gap-2 border-b border-blue-100 pb-3">
+            <div>
+                <h3 class="title-font text-lg text-blue-900">사전 계좌이동 반영</h3>
+                <p class="text-xs text-gray-600 mt-0.5"><b>${escHtml(at.name)}</b> (${atYear}년 ${atMonth}월)</p>
+            </div>
+            <button type="button" onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600">닫기</button>
+        </div>
+
+        <div class="bg-blue-50/70 p-3 rounded-xl border border-blue-100 text-xs space-y-1">
+            <div class="text-blue-900 font-bold">${escHtml(getAssetLabel(preInfo.fromId))} → ${escHtml(getAssetLabel(preInfo.targetId))}</div>
+            <div class="text-[11px] text-gray-500">
+                ${baseAmt > 0 ? `출금 예정 금액: <b class="text-gray-700">${baseAmt.toLocaleString()}원</b> (더 넉넉하게 이체할 경우 아래에서 수정)` : '출금 예정 금액 미입력 · 실제 이체한 금액을 입력해 주세요.'}
+            </div>
+        </div>
+
+        <div class="space-y-3 text-xs pt-1">
+            <div>
+                <label class="block font-bold text-gray-600 mb-1">실제 이체일</label>
+                <div class="flex items-center gap-2">
+                    <input type="date" id="atPreModalDate" value="${defaultDate}" class="flex-1 p-2 border border-gray-300 rounded-xl font-bold">
+                    <button type="button" onclick="setPreTransferModalToday()" class="px-3 py-2 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 rounded-xl font-bold whitespace-nowrap">오늘</button>
+                </div>
+            </div>
+            <div>
+                <label class="block font-bold text-gray-600 mb-1">사전이체 금액 (원)</label>
+                <div class="relative">
+                    <input type="text" inputmode="numeric" id="atPreModalAmt" oninput="formatCommaInput(this)" value="${baseAmt > 0 ? formatNumberToInput(baseAmt) : ''}" placeholder="이체한 금액 입력" class="w-full p-2.5 pr-8 border border-blue-300 rounded-xl text-sm font-bold text-right focus:outline-none">
+                    <button type="button" onclick="clearNumericInput('atPreModalAmt')" title="금액 지우기" class="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 text-xs font-bold">×</button>
+                </div>
+                <div class="flex flex-wrap gap-1.5 mt-2">
+                    <button type="button" onclick="roundUpPreTransferModalAmt(1000)" class="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 rounded-lg text-[11px] font-bold">천원 올림</button>
+                    <button type="button" onclick="roundUpPreTransferModalAmt(10000)" class="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 rounded-lg text-[11px] font-bold">만원 올림</button>
+                    ${baseAmt > 0 ? `<button type="button" onclick="setPreTransferModalAmt(${baseAmt})" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-[11px] font-bold">원래 금액 (${baseAmt.toLocaleString()}원)</button>` : ''}
+                </div>
+            </div>
+        </div>
+
+        <p class="text-[11px] text-gray-400">확인 시 계좌이동 1건만 가계부에 즉시 기록되며, 실제 출금일에 <b>[반영]</b>을 누르면 본 출금 내역과 자동 연결됩니다.</p>
+
+        <div class="flex justify-end gap-2 pt-2 border-t border-gray-100">
+            <button type="button" onclick="closeCustomModal()" class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs">취소</button>
+            <button type="button" onclick="confirmPreTransferModal('${at.id}')" class="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white font-bold rounded-xl text-xs shadow-sm">이체 반영 확정</button>
+        </div>`);
+}
+
+function setPreTransferModalToday() {
+    const el = document.getElementById('atPreModalDate');
+    if (el) el.value = formatYMD(new Date());
+}
+
+function roundUpPreTransferModalAmt(unit) {
+    const inp = document.getElementById('atPreModalAmt');
+    if (!inp) return;
+    const cur = parseCommaNumber(inp.value);
+    if (cur <= 0) {
+        inp.focus();
+        return;
+    }
+    const rounded = Math.ceil(cur / unit) * unit;
+    inp.value = formatNumberToInput(rounded);
+    inp.focus();
+}
+
+function setPreTransferModalAmt(val) {
+    const inp = document.getElementById('atPreModalAmt');
+    if (!inp) return;
+    inp.value = formatNumberToInput(val);
+    inp.focus();
+}
+
+function confirmPreTransferModal(atId) {
+    const at = db.autoTransfers.find(a => a.id === atId);
+    if (!at) return;
+    const preInfo = getPreTransferInfoForAt(at);
+    if (!preInfo) return alert('사전 계좌이동 설정을 확인해 주세요.');
+
+    const ym = formatYM(atYear, atMonth);
+    if (findAppliedTxForAutoItem(atId, ym)) {
+        closeCustomModal();
+        return alert('이미 본 내역까지 반영 완료된 항목입니다.');
+    }
+    if (findPreTransferTxForAutoItem(atId, ym)) {
+        closeCustomModal();
+        return alert('이미 이번 달 사전이체가 반영된 항목입니다.');
+    }
+
+    const preDate = document.getElementById('atPreModalDate')?.value || '';
+    const preAmt = parseCommaNumber(document.getElementById('atPreModalAmt')?.value);
+    if (!preDate) return alert('실제 이체일을 확인해 주세요.');
+    if (preAmt <= 0) return alert('사전이체 금액을 1원 이상 입력해 주세요.');
+
+    createPreTransferTxRecord(at, preInfo, preDate, preAmt, ym, '');
     atPendingExpandedUsers[at.user] = true;
+    closeCustomModal();
     saveDb();
 }
 
@@ -1060,12 +1148,11 @@ function resolveExecInputValues(at, ym) {
     const draft = getAtDraftValues(at, sched, exp, ym, preTx);
 
     const dateEl = document.getElementById('atExecDate_' + at.id);
-    const preDateEl = document.getElementById('atExecPreDate_' + at.id);
     const amtEl = document.getElementById('atExecAmt_' + at.id);
     const instEl = document.getElementById('atExecInst_' + at.id);
 
     const date = dateEl ? dateEl.value : draft.date;
-    const preTransferDate = preDateEl ? preDateEl.value : draft.preTransferDate;
+    const preTransferDate = draft.preTransferDate;
     const amount = amtEl ? parseCommaNumber(amtEl.value) : parseCommaNumber(draft.amountStr);
     const instMonths = instEl ? Number(instEl.value) : draft.instMonths;
 
