@@ -197,6 +197,7 @@ function migrateDbData() {
     db.autoTransfers.forEach(at => {
         if (at.method) at.method = resolveToAssetId(at.method);
         if (at.targetAsset) at.targetAsset = resolveToAssetId(at.targetAsset);
+        if (at.preTransferFrom) at.preTransferFrom = resolveToAssetId(at.preTransferFrom);
     });
 }
 migrateDbData();
@@ -818,7 +819,7 @@ function goHomeAndResetUI() {
     if (cfSearchEl) cfSearchEl.value = '';
     switchCfViewMode('calendar');
 
-    // 4. [정기 지출] 이번 달 · 접힘 상태 · 체크/임시 입력값 · 등록 폼 초기화
+    // 4. [정기 지출] 이번 달 · 접힘 상태 · 검색어 · 체크/임시 입력값 · 등록 폼 초기화
     if (typeof atYear !== 'undefined') atYear = nowY;
     if (typeof atMonth !== 'undefined') atMonth = nowM;
     if (typeof atPendingExpandedUsers !== 'undefined') atPendingExpandedUsers = {};
@@ -828,6 +829,8 @@ function goHomeAndResetUI() {
         atSelectedPendingIds.clear();
     }
     if (typeof atExecDrafts !== 'undefined') atExecDrafts = {};
+    const atMasterSearchEl = document.getElementById('atMasterSearchInput');
+    if (atMasterSearchEl) atMasterSearchEl.value = '';
     if (typeof resetAtForm === 'function') resetAtForm();
     if (typeof toggleAtForm === 'function') toggleAtForm(false);
     closeCollapsibleSection('atMasterSectionBody', 'atMasterCollapseBtn', '목록 펼치기 ▼');
@@ -889,7 +892,6 @@ function goHomeAndResetUI() {
     renderAll();
     window.scrollTo({ top: 0, behavior: 'smooth' });
 }
-
 function renderAll() {
     applyTheme(db.config.theme);
     document.title = db.config.appTitle;
@@ -1181,6 +1183,53 @@ function deleteTx(id) {
     const t = db.transactions.find(x => x.id === id);
     if (!t) return;
     const months = Number(t.installmentMonths) || 1;
+
+    // 1. 정기 지출과 연결된 사전 계좌이동 내역 단독 삭제 시 안내
+    if (t.isPreTransfer) {
+        const linkedMain = db.transactions.find(x =>
+            (t.linkedAutoMainTxId && x.id === t.linkedAutoMainTxId) ||
+            x.linkedPreTransferTxId === t.id
+        );
+        const targetLabel = t.preTransferForName || (linkedMain ? linkedMain.memo : '정기 지출');
+        const msg = `'${t.memo}' (${Number(t.amount).toLocaleString()}원)은(는) 정기 지출(${targetLabel})과 연결된 사전 계좌이동 내역입니다.\n\n이 이체 내역만 삭제하시겠습니까?\n(본 정기 지출 내역은 그대로 유지됩니다.)`;
+        if (confirm(msg)) {
+            db.transactions = db.transactions.filter(x => x.id !== id);
+            if (linkedMain) linkedMain.linkedPreTransferTxId = '';
+            if (document.getElementById('editTxId').value === id) resetTxForm();
+            saveDb();
+        }
+        return;
+    }
+
+    // 2. [정기 지출]에서 반영된 본 내역 삭제 시: 미반영 복귀 + 사전 계좌이동 동시 삭제 안내
+    if (t.fromAutoTransfer || t.autoTransferId) {
+        const preTx = db.transactions.find(x =>
+            (t.linkedPreTransferTxId && x.id === t.linkedPreTransferTxId) ||
+            x.linkedAutoMainTxId === t.id
+        );
+        let msg = months > 1
+            ? `'${t.memo}' (${months}개월 할부 · 총 ${Number(t.amount).toLocaleString()}원)은(는) [정기 지출]에서 반영된 항목입니다.\n\n삭제하면 모든 할부 회차가 지워지고 [정기 지출]의 미반영 목록으로 돌아갑니다.`
+            : `'${t.memo}' (${Number(t.amount).toLocaleString()}원)은(는) [정기 지출]에서 반영된 항목입니다.\n\n삭제하면 [정기 지출]의 미반영 목록으로 돌아갑니다.`;
+        if (preTx) {
+            msg += `\n연결된 사전 계좌이동('${preTx.memo}') 내역도 함께 삭제됩니다.`;
+        }
+        msg += '\n\n삭제하시겠습니까?';
+
+        if (confirm(msg)) {
+            db.transactions = db.transactions.filter(x =>
+                x.id !== id &&
+                (!preTx || x.id !== preTx.id) &&
+                x.linkedAutoMainTxId !== id
+            );
+            db.cardEvents = db.cardEvents.filter(e => e.txId !== id);
+            const curEditId = document.getElementById('editTxId').value;
+            if (curEditId === id || (preTx && curEditId === preTx.id)) resetTxForm();
+            saveDb();
+        }
+        return;
+    }
+
+    // 3. 일반 가계부 내역 삭제
     const msg = months > 1
         ? `'${t.memo}' (${months}개월 할부 · 총 ${Number(t.amount).toLocaleString()}원, 원결제일 ${t.date}) 원본 내역과 모든 할부 회차를 삭제하시겠습니까?`
         : `'${t.memo}' (${Number(t.amount).toLocaleString()}원) 내역을 삭제하시겠습니까?`;
@@ -1358,6 +1407,7 @@ function renderSelectedDayPanel(dayDues = []) {
             ? `<span class="px-1.5 py-0.5 rounded bg-pink-100 text-pink-800 font-bold text-[10px]">${t.instIndex}/${t.instMonths}회차</span>`
             : '';
         const autoBadge = t.fromAutoTransfer ? `<span class="px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 font-bold text-[10px]">정기</span>` : '';
+        const preBadge = t.isPreTransfer ? `<span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px]">사전이체</span>` : '';
         const incBadge = isIncTransfer ? `<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 font-bold text-[10px]">고정비 포함</span>` : '';
         const methodDisplay = isTr ? `${getAssetLabel(t.method)} → ${getAssetLabel(t.targetAsset)}` : getAssetLabel(t.method);
         const instSub = t.isInstallmentSlice
@@ -1369,7 +1419,7 @@ function renderSelectedDayPanel(dayDues = []) {
                     <div class="flex items-center gap-1.5 flex-wrap">
                         <span class="px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 font-bold text-[10px]">${escHtml(t.user)}</span>
                         <span class="font-bold text-amber-900">${escHtml(t.catMain)}${t.catSub ? ' · ' + escHtml(t.catSub) : ''}</span>
-                        ${autoBadge}${incBadge}${instBadge}<span class="text-gray-800">${escHtml(t.memo)}</span>
+                        ${autoBadge}${preBadge}${incBadge}${instBadge}<span class="text-gray-800">${escHtml(t.memo)}</span>
                     </div>
                     <div class="text-[11px] text-gray-400">${escHtml(t.type)} | ${escHtml(methodDisplay)}${instSub}</div>
                 </div>
@@ -1413,6 +1463,7 @@ function renderListView(passedEntries) {
                 ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-pink-100 text-pink-800 font-bold mr-1 whitespace-nowrap">${t.instIndex}/${t.instMonths}회차</span>`
                 : '';
             const autoBadge = t.fromAutoTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 font-bold mr-1 whitespace-nowrap">정기</span>` : '';
+            const preBadge = t.isPreTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold mr-1 whitespace-nowrap">사전이체</span>` : '';
             const incBadge = isIncTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 font-bold mr-1 whitespace-nowrap">고정비</span>` : '';
             const shortDate = t.displayDate ? t.displayDate.slice(2).replace(/-/g, '.') : '';
 
@@ -1439,7 +1490,7 @@ function renderListView(passedEntries) {
                     </td>
                     <td class="py-2.5 px-2.5 leading-snug">${catMethodHtml}</td>
                     <td class="py-2.5 px-2.5 text-gray-800 leading-snug break-words">
-                        <div>${autoBadge}${incBadge}${instBadge}${escHtml(t.memo)}</div>
+                        <div>${autoBadge}${preBadge}${incBadge}${instBadge}${escHtml(t.memo)}</div>
                         ${instHint}
                     </td>
                     <td class="py-2.5 px-2.5 text-right font-bold whitespace-nowrap ${amtColor}">${sign}${Number(t.displayAmount).toLocaleString()}원</td>
@@ -1462,6 +1513,7 @@ function renderListView(passedEntries) {
                 ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-pink-100 text-pink-800 font-bold whitespace-nowrap">${t.instIndex}/${t.instMonths}회차</span>`
                 : '';
             const autoBadge = t.fromAutoTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 font-bold whitespace-nowrap">정기</span>` : '';
+            const preBadge = t.isPreTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold whitespace-nowrap">사전이체</span>` : '';
             const incBadge = isIncTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 font-bold whitespace-nowrap">고정비</span>` : '';
             const shortDate = t.displayDate ? t.displayDate.slice(2).replace(/-/g, '.') : '';
             const methodDisplay = isTr ? `${getAssetLabel(t.method)} → ${getAssetLabel(t.targetAsset)}` : getAssetLabel(t.method);
@@ -1481,7 +1533,7 @@ function renderListView(passedEntries) {
                         <span class="font-bold text-sm shrink-0 whitespace-nowrap ${amtColor}">${sign}${Number(t.displayAmount).toLocaleString()}원</span>
                     </div>
                     <div class="flex items-center gap-1.5 flex-wrap text-sm font-bold text-gray-800 leading-snug break-words">
-                        ${autoBadge}${incBadge}${instBadge}<span>${escHtml(t.memo)}</span>
+                        ${autoBadge}${preBadge}${incBadge}${instBadge}<span>${escHtml(t.memo)}</span>
                     </div>
                     ${instHint}
                     <div class="flex justify-between items-center gap-2 pt-1.5 border-t border-gray-100">
@@ -3134,7 +3186,7 @@ function exportExcelXlsx() {
                 '입금자산': isTr ? getAssetLabel(t.targetAsset) : '',
                 '금액': Number(t.amount) || 0,
                 '할부개월': Number(t.installmentMonths) > 1 ? `${t.installmentMonths}개월` : '일시불',
-                '정기지출': t.fromAutoTransfer ? 'Y' : ''
+                '정기지출': t.fromAutoTransfer ? 'Y' : (t.isPreTransfer ? '사전이체' : '')
             };
         });
 

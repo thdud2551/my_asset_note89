@@ -423,7 +423,7 @@
             <span class="text-[10px] bg-orange-50 text-orange-700 px-2 py-0.5 rounded font-bold">지출 · 고정비포함</span>
           </div>
           <div id="atSumExpense" class="text-lg sm:text-xl font-bold text-rose-500 mt-1">0원</div>
-          <div id="atSumAnnualHint" class="text-[11px] text-gray-400 mt-0.5">등록된 연간 세금·보험 없음</div>
+          <div id="atSumAnnualHint" class="hidden text-[11px] text-gray-400 mt-0.5"></div>
         </div>
         <div class="bg-white p-3.5 sm:p-4 rounded-2xl border-2 border-purple-100 shadow-sm flex flex-col justify-between">
           <div class="flex justify-between items-center">
@@ -539,7 +539,7 @@
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
                     <label class="block font-bold text-purple-900 mb-1">출금 계좌</label>
-                    <select id="atFromAccount" class="w-full p-2 bg-white border border-purple-200 rounded-xl"></select>
+                    <select id="atFromAccount" onchange="onAtTransferAccountChange()" class="w-full p-2 bg-white border border-purple-200 rounded-xl"></select>
                   </div>
                   <div>
                     <label class="block font-bold text-purple-900 mb-1">입금 자산 (적금/계좌/투자/대출/상품권)</label>
@@ -552,6 +552,27 @@
                     <span class="font-bold text-purple-900">지출 분석(고정비)에 포함</span>
                   </label>
                   <p class="text-[11px] text-gray-500 mt-1">청약·적금·대출 원금 상환처럼 돈이 묶여 빠져나가는 항목에 체크하면 <b>[자산 현황]은 그대로 유지</b>되면서 <b>[지출 분석] 고정비·총 지출</b>에 포함됩니다.</p>
+                </div>
+              </div>
+
+              <!-- 사전 계좌이동 자동 연동 (생활비통장 -> 출금될 계좌 -> 실제 지출/이체) -->
+              <div id="atPreTransferWrap" class="hidden bg-blue-50/60 p-3 rounded-xl border border-blue-200 space-y-2.5">
+                <label class="flex items-center space-x-2 cursor-pointer">
+                  <input type="checkbox" id="atUsePreTransfer" onchange="toggleAtPreTransferFields(this.checked)" class="rounded accent-blue-600">
+                  <span class="font-bold text-blue-900">반영 시 다른 계좌에서 먼저 이체 (사전 계좌이동 자동 연동)</span>
+                </label>
+                <div id="atPreTransferBox" class="hidden pt-2 border-t border-blue-200 space-y-2">
+                  <div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                    <div class="md:col-span-2">
+                      <label class="block font-bold text-blue-900 mb-1">원천 계좌 (돈을 먼저 보낼 통장)</label>
+                      <select id="atPreTransferFrom" onchange="updateAtPreTransferPreview()" class="w-full p-2 bg-white border border-blue-200 rounded-xl"></select>
+                    </div>
+                    <div>
+                      <label class="block font-bold text-blue-900 mb-1">매월 이체일 (지정일 고정)</label>
+                      <select id="atPreTransferDay" class="w-full p-2 bg-white border border-blue-200 rounded-xl font-bold"></select>
+                    </div>
+                  </div>
+                  <div id="atPreTransferRouteHint" class="text-[11px] text-blue-800 bg-white/80 px-2.5 py-1.5 rounded-lg border border-blue-100"></div>
                 </div>
               </div>
 
@@ -579,7 +600,7 @@
                   <input type="text" inputmode="numeric" id="atAmount" oninput="formatCommaInput(this)" placeholder="예: 55,000" class="w-full p-2 bg-white border border-gray-300 rounded-xl font-bold text-right">
                 </div>
                 <div id="atVariableHintBox" class="hidden p-2 bg-purple-50 border border-purple-200 rounded-xl text-[11px] text-purple-800">
-                  1년 차는 빈칸, 다음 해부터 작년 같은 달 금액 자동 채움
+                  작년 동월 금액 자동 채움 · 없을 시 직전 달 금액 참고 표시
                 </div>
               </div>
 
@@ -589,6 +610,12 @@
                   <span class="text-[11px] text-gray-400">선택한 달에 [가계부] 및 [결제·출금] 달력에도 납부 예정 알림이 표시됩니다.</span>
                 </div>
                 <div id="atSpecificMonthsGrid" class="grid grid-cols-6 sm:grid-cols-12 gap-1.5"></div>
+              </div>
+
+              <!-- 비고 (메모) 입력칸 -->
+              <div>
+                <label class="block font-bold text-gray-600 mb-1">비고 / 메모 (선택)</label>
+                <input type="text" id="atNote" placeholder="예: 고지서 앱 확인 후 금액 입력, 만기 후 재예치 예정" class="w-full p-2 bg-white border border-gray-300 rounded-xl">
               </div>
 
               <div class="grid grid-cols-1 md:grid-cols-4 gap-3 items-end pt-1">
@@ -620,7 +647,10 @@
               <button onclick="setAtMasterFilter('ended')" id="atFilter-ended" class="px-2.5 py-1 rounded-lg text-xs font-bold text-gray-500">종료됨</button>
               <button onclick="setAtMasterFilter('all')" id="atFilter-all" class="px-2.5 py-1 rounded-lg text-xs font-bold text-gray-500">전체</button>
             </div>
-            <button type="button" id="atMasterToggleAllBtn" onclick="toggleAllAtMasterUserGroups()" class="px-2.5 py-1.5 bg-gray-100 hover:bg-gray-200 border border-gray-200 text-gray-700 rounded-xl text-xs font-bold whitespace-nowrap">모두 펼치기</button>
+            <div class="flex items-center gap-2 flex-1 sm:flex-initial justify-end min-w-[200px]">
+              <input type="text" id="atMasterSearchInput" oninput="renderAtMasterList()" placeholder="항목명, 비고, 분류, 계좌 검색..." class="flex-1 sm:w-56 min-w-0 p-1.5 px-2.5 bg-gray-50 border border-gray-200 rounded-xl text-xs focus:outline-none">
+              <button type="button" id="atMasterToggleAllBtn" onclick="toggleAllAtMasterUserGroups()" class="px-2.5 py-1.5 bg-gray-100 hover:bg-gray-200 border border-gray-200 text-gray-700 rounded-xl text-xs font-bold whitespace-nowrap shrink-0">모두 펼치기</button>
+            </div>
           </div>
 
           <!-- 사용자별 접이식 정기 항목 목록 -->
