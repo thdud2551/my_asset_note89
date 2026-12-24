@@ -675,6 +675,8 @@ function selectThemeOption(themeName) {
 let activeMainTab = 'tab1';
 let viewYear = todayObj.getFullYear(), viewMonth = todayObj.getMonth() + 1;
 let selectedDateStr = formatYMD(todayObj), txViewMode = 'calendar';
+let txDayPreTransferOpen = false;
+let txListPreTransferOpen = false;
 let cfYear = todayObj.getFullYear(), cfMonth = todayObj.getMonth() + 1;
 let cfSelectedDate = formatYMD(todayObj), cfAccountFilter = '전체', cfViewMode = 'calendar';
 let cfHideZeroCards = true;
@@ -792,10 +794,12 @@ function goHomeAndResetUI() {
     if (userMenu) userMenu.classList.add('hidden');
     selectedGlobalUsers = null;
 
-    // 2. [가계부] 오늘 날짜 · 달력 뷰 · 검색/필터 초기화 · 입력창 비우기
+    // 2. [가계부] 오늘 날짜 · 달력 뷰 · 검색/필터 초기화 · 사전이체 접힘 · 입력창 비우기
     viewYear = nowY;
     viewMonth = nowM;
     selectedDateStr = nowStr;
+    txDayPreTransferOpen = false;
+    txListPreTransferOpen = false;
     const listTypeEl = document.getElementById('listTypeFilter');
     if (listTypeEl) listTypeEl.value = '전체';
     const listSearchEl = document.getElementById('listSearchInput');
@@ -919,7 +923,7 @@ function renderAll() {
 }
 
 // =========================================================
-// [1. 가계부] 로직 (할부 결제일 기준 월 분할 · PC 5열 압축 · 모바일 카드 뷰)
+// [1. 가계부] 로직 (할부 월분할 · 사전이체 접이식 묶음 · 달력 보라색 숫자 사전이체 제외)
 // =========================================================
 function getExpandedTxEntriesForRange(startStr, endStr) {
     const entries = [];
@@ -1303,12 +1307,16 @@ function changeViewMonth(delta) {
     const next = addMonthToYM(viewYear, viewMonth, delta);
     viewYear = next.y; viewMonth = next.m;
     selectedDateStr = getViewPeriodRange().start;
+    txDayPreTransferOpen = false;
+    txListPreTransferOpen = false;
     if (!document.getElementById('editTxId').value) document.getElementById('txDate').value = selectedDateStr;
     renderTab1();
 }
 function goToday() {
     const now = new Date();
     viewYear = now.getFullYear(); viewMonth = now.getMonth() + 1; selectedDateStr = formatYMD(now);
+    txDayPreTransferOpen = false;
+    txListPreTransferOpen = false;
     if (!document.getElementById('editTxId').value) document.getElementById('txDate').value = selectedDateStr;
     renderTab1();
 }
@@ -1355,7 +1363,7 @@ function renderCalendarView(period, periodEntries) {
         const amt = Number(t.displayAmount) || 0, b = getTypeBehavior(t.type);
         if (b === 'income') dayMap[dKey].in += amt;
         else if (b === 'expense') dayMap[dKey].out += amt;
-        else dayMap[dKey].tr += amt;
+        else if (!t.isPreTransfer) dayMap[dKey].tr += amt; // 달력 칸 보라색 숫자에서 사전이체 제외
     });
 
     const grid = document.getElementById('calendarGrid');
@@ -1401,19 +1409,66 @@ function renderCalendarView(period, periodEntries) {
 
 function selectCalendarDate(dateStr) {
     selectedDateStr = dateStr;
+    txDayPreTransferOpen = false;
     if (!document.getElementById('editTxId').value) document.getElementById('txDate').value = dateStr;
     renderTab1();
+}
+
+function toggleTxDayPreTransfer() {
+    txDayPreTransferOpen = !txDayPreTransferOpen;
+    renderTab1();
+}
+
+function buildSelectedDayTxCardHtml(t) {
+    const b = getTypeBehavior(t.type), isTr = (b === 'transfer' || b === 'voucher');
+    const isIncTransfer = isTr && isTxIncludedInExpense(t);
+    const amtColor = b === 'income' ? 'text-blue-600' : (b === 'expense' ? 'text-rose-500' : 'text-purple-600');
+    const sign = b === 'income' ? '+' : (b === 'expense' ? '-' : '');
+    const instBadge = t.isInstallmentSlice
+        ? `<span class="px-1.5 py-0.5 rounded bg-pink-100 text-pink-800 font-bold text-[10px]">${t.instIndex}/${t.instMonths}회차</span>`
+        : '';
+    const autoBadge = t.fromAutoTransfer ? `<span class="px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 font-bold text-[10px]">정기</span>` : '';
+    const preBadge = t.isPreTransfer ? `<span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px]">사전이체</span>` : '';
+    const incBadge = isIncTransfer ? `<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 font-bold text-[10px]">고정비 포함</span>` : '';
+    const methodDisplay = isTr ? `${getAssetLabel(t.method)} → ${getAssetLabel(t.targetAsset)}` : getAssetLabel(t.method);
+    const instSub = t.isInstallmentSlice
+        ? ` · 총 ${t.totalAmount.toLocaleString()}원${t.instIndex > 1 ? ` (원결제 ${t.originalDate})` : ''}`
+        : '';
+    const borderCls = t.isPreTransfer ? 'border-blue-100' : 'border-amber-100';
+
+    return `
+        <div class="bg-white p-3 rounded-xl border ${borderCls} flex flex-wrap justify-between items-center gap-2 text-xs">
+            <div class="space-y-0.5">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 font-bold text-[10px]">${escHtml(t.user)}</span>
+                    <span class="font-bold text-amber-900">${escHtml(t.catMain)}${t.catSub ? ' · ' + escHtml(t.catSub) : ''}</span>
+                    ${autoBadge}${preBadge}${incBadge}${instBadge}<span class="text-gray-800">${escHtml(t.memo)}</span>
+                </div>
+                <div class="text-[11px] text-gray-400">${escHtml(t.type)} | ${escHtml(methodDisplay)}${instSub}</div>
+            </div>
+            <div class="flex items-center gap-2 ml-auto">
+                <span class="font-bold text-sm ${amtColor}">${sign}${Number(t.displayAmount).toLocaleString()}원</span>
+                <button onclick="startEditTx('${t.id}')" class="px-2 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg font-bold text-[11px]">수정</button>
+                <button onclick="deleteTx('${t.id}')" class="px-2 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg font-bold text-[11px]">삭제</button>
+            </div>
+        </div>`;
 }
 
 function renderSelectedDayPanel(dayDues = []) {
     document.getElementById('selectedDayTitle').textContent = `${selectedDateStr} 상세 내역`;
     document.getElementById('selectedDayBadges').innerHTML = renderSpecialBadgesHtml(selectedDateStr);
     const dayEntries = getExpandedTxEntriesForRange(selectedDateStr, selectedDateStr);
+    const normalEntries = dayEntries.filter(t => !t.isPreTransfer);
+    const preEntries = dayEntries.filter(t => !!t.isPreTransfer);
     const [sy, sm] = selectedDateStr.split('-').map(Number);
 
-    document.getElementById('selectedDayCount').textContent = dayDues.length > 0
-        ? `내역 ${dayEntries.length}건 · 납부예정 ${dayDues.length}건`
-        : `총 ${dayEntries.length}건`;
+    const countParts = [];
+    if (normalEntries.length > 0 || (preEntries.length === 0 && dayDues.length === 0)) {
+        countParts.push(`내역 ${normalEntries.length}건`);
+    }
+    if (preEntries.length > 0) countParts.push(`사전이체 ${preEntries.length}건`);
+    if (dayDues.length > 0) countParts.push(`납부예정 ${dayDues.length}건`);
+    document.getElementById('selectedDayCount').textContent = countParts.join(' · ');
 
     const listEl = document.getElementById('selectedDayList');
     if (dayEntries.length === 0 && dayDues.length === 0) {
@@ -1422,39 +1477,123 @@ function renderSelectedDayPanel(dayDues = []) {
     }
 
     const dueHtml = renderPendingDueCardsHtml(dayDues, sy, sm);
-    const txHtml = dayEntries.map(t => {
-        const b = getTypeBehavior(t.type), isTr = (b === 'transfer' || b === 'voucher');
-        const isIncTransfer = isTr && isTxIncludedInExpense(t);
-        const amtColor = b === 'income' ? 'text-blue-600' : (b === 'expense' ? 'text-rose-500' : 'text-purple-600');
-        const sign = b === 'income' ? '+' : (b === 'expense' ? '-' : '');
-        const instBadge = t.isInstallmentSlice
-            ? `<span class="px-1.5 py-0.5 rounded bg-pink-100 text-pink-800 font-bold text-[10px]">${t.instIndex}/${t.instMonths}회차</span>`
-            : '';
-        const autoBadge = t.fromAutoTransfer ? `<span class="px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 font-bold text-[10px]">정기</span>` : '';
-        const preBadge = t.isPreTransfer ? `<span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px]">사전이체</span>` : '';
-        const incBadge = isIncTransfer ? `<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 font-bold text-[10px]">고정비 포함</span>` : '';
-        const methodDisplay = isTr ? `${getAssetLabel(t.method)} → ${getAssetLabel(t.targetAsset)}` : getAssetLabel(t.method);
-        const instSub = t.isInstallmentSlice
-            ? ` · 총 ${t.totalAmount.toLocaleString()}원${t.instIndex > 1 ? ` (원결제 ${t.originalDate})` : ''}`
-            : '';
-        return `
-            <div class="bg-white p-3 rounded-xl border border-amber-100 flex flex-wrap justify-between items-center gap-2 text-xs">
-                <div class="space-y-0.5">
-                    <div class="flex items-center gap-1.5 flex-wrap">
-                        <span class="px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 font-bold text-[10px]">${escHtml(t.user)}</span>
-                        <span class="font-bold text-amber-900">${escHtml(t.catMain)}${t.catSub ? ' · ' + escHtml(t.catSub) : ''}</span>
-                        ${autoBadge}${preBadge}${incBadge}${instBadge}<span class="text-gray-800">${escHtml(t.memo)}</span>
+    const normalHtml = normalEntries.map(buildSelectedDayTxCardHtml).join('');
+    let preSectionHtml = '';
+
+    if (preEntries.length > 0) {
+        const preSum = preEntries.reduce((s, t) => s + (Number(t.displayAmount) || 0), 0);
+        preSectionHtml = `
+            <div class="bg-blue-50/60 rounded-xl border border-blue-200 overflow-hidden">
+                <div onclick="toggleTxDayPreTransfer()" class="px-3 py-2 flex justify-between items-center gap-2 cursor-pointer hover:bg-blue-50 select-none text-xs">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                        <span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px] shrink-0">사전이체</span>
+                        <span class="font-bold text-blue-900 whitespace-nowrap">${preEntries.length}건</span>
+                        <span class="text-[11px] text-blue-700 font-bold truncate">· 합계 ${preSum.toLocaleString()}원</span>
                     </div>
-                    <div class="text-[11px] text-gray-400">${escHtml(t.type)} | ${escHtml(methodDisplay)}${instSub}</div>
+                    <span class="text-[11px] text-blue-700 font-bold whitespace-nowrap shrink-0">${txDayPreTransferOpen ? '접기 ▲' : '펼치기 ▼'}</span>
                 </div>
-                <div class="flex items-center gap-2 ml-auto">
-                    <span class="font-bold text-sm ${amtColor}">${sign}${Number(t.displayAmount).toLocaleString()}원</span>
-                    <button onclick="startEditTx('${t.id}')" class="px-2 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg font-bold text-[11px]">수정</button>
-                    <button onclick="deleteTx('${t.id}')" class="px-2 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg font-bold text-[11px]">삭제</button>
-                </div>
+                ${txDayPreTransferOpen ? `<div class="border-t border-blue-200 p-2 space-y-1.5 bg-white/70">${preEntries.map(buildSelectedDayTxCardHtml).join('')}</div>` : ''}
             </div>`;
-    }).join('');
-    listEl.innerHTML = dueHtml + txHtml;
+    }
+
+    listEl.innerHTML = dueHtml + normalHtml + preSectionHtml;
+}
+
+function toggleTxListPreTransfer() {
+    const keyword = (document.getElementById('listSearchInput')?.value || '').trim();
+    if (keyword) return;
+    txListPreTransferOpen = !txListPreTransferOpen;
+    renderListView();
+}
+
+function buildTxListTableRowHtml(t, isPreRow = false) {
+    const b = getTypeBehavior(t.type), isTr = (b === 'transfer' || b === 'voucher');
+    const isIncTransfer = isTr && isTxIncludedInExpense(t);
+    const amtColor = b === 'income' ? 'text-blue-600' : (b === 'expense' ? 'text-rose-500' : 'text-purple-600');
+    const sign = b === 'income' ? '+' : (b === 'expense' ? '-' : '');
+    const instBadge = t.isInstallmentSlice
+        ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-pink-100 text-pink-800 font-bold mr-1 whitespace-nowrap">${t.instIndex}/${t.instMonths}회차</span>`
+        : '';
+    const autoBadge = t.fromAutoTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 font-bold mr-1 whitespace-nowrap">정기</span>` : '';
+    const preBadge = t.isPreTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold mr-1 whitespace-nowrap">사전이체</span>` : '';
+    const incBadge = isIncTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 font-bold mr-1 whitespace-nowrap">고정비</span>` : '';
+    const shortDate = t.displayDate ? t.displayDate.slice(2).replace(/-/g, '.') : '';
+
+    const methodText = isTr
+        ? `${getAssetLabel(t.method)} → ${getAssetLabel(t.targetAsset)}`
+        : getAssetLabel(t.method);
+
+    const catMethodHtml = `
+        <div class="flex items-center gap-1 flex-wrap">
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 font-bold shrink-0">${escHtml(t.type)}</span>
+            <span class="font-bold text-gray-800">${escHtml(t.catMain)}</span>${t.catSub ? `<span class="text-gray-400">/${escHtml(t.catSub)}</span>` : ''}
+        </div>
+        <div class="text-[10px] ${isTr ? 'text-purple-600' : 'text-gray-500'} mt-0.5 truncate max-w-[180px]" title="${escHtml(methodText)}">${escHtml(methodText)}</div>`;
+
+    const instHint = t.isInstallmentSlice
+        ? `<div class="text-[10px] text-gray-400 mt-0.5">총 ${t.totalAmount.toLocaleString()}원${t.instIndex > 1 ? ` · 원결제 ${t.originalDate.slice(2).replace(/-/g, '.')}` : ''}</div>`
+        : '';
+
+    return `
+        <tr class="${isPreRow ? 'bg-blue-50/20 hover:bg-blue-50/50' : 'hover:bg-amber-50/40'} align-middle">
+            <td class="py-2.5 px-2.5 whitespace-nowrap">
+                <div class="text-[11px] text-gray-500" title="${escHtml(t.displayDate)}">${shortDate}</div>
+                <div class="mt-0.5">${getOwnerBadgeHtml(t.user)}</div>
+            </td>
+            <td class="py-2.5 px-2.5 leading-snug">${catMethodHtml}</td>
+            <td class="py-2.5 px-2.5 text-gray-800 leading-snug break-words">
+                <div>${autoBadge}${preBadge}${incBadge}${instBadge}${escHtml(t.memo)}</div>
+                ${instHint}
+            </td>
+            <td class="py-2.5 px-2.5 text-right font-bold whitespace-nowrap ${amtColor}">${sign}${Number(t.displayAmount).toLocaleString()}원</td>
+            <td class="py-2.5 px-2 text-center whitespace-nowrap space-x-1">
+                <button onclick="startEditTx('${t.id}')" class="px-2 py-0.5 bg-gray-100 hover:bg-gray-200 rounded text-gray-700 font-bold">수정</button>
+                <button onclick="deleteTx('${t.id}')" class="px-2 py-0.5 bg-red-50 hover:bg-red-100 rounded text-red-600 font-bold">삭제</button>
+            </td>
+        </tr>`;
+}
+
+function buildTxListMobileCardHtml(t) {
+    const b = getTypeBehavior(t.type), isTr = (b === 'transfer' || b === 'voucher');
+    const isIncTransfer = isTr && isTxIncludedInExpense(t);
+    const amtColor = b === 'income' ? 'text-blue-600' : (b === 'expense' ? 'text-rose-500' : 'text-purple-600');
+    const sign = b === 'income' ? '+' : (b === 'expense' ? '-' : '');
+    const instBadge = t.isInstallmentSlice
+        ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-pink-100 text-pink-800 font-bold whitespace-nowrap">${t.instIndex}/${t.instMonths}회차</span>`
+        : '';
+    const autoBadge = t.fromAutoTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 font-bold whitespace-nowrap">정기</span>` : '';
+    const preBadge = t.isPreTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold whitespace-nowrap">사전이체</span>` : '';
+    const incBadge = isIncTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 font-bold whitespace-nowrap">고정비</span>` : '';
+    const shortDate = t.displayDate ? t.displayDate.slice(2).replace(/-/g, '.') : '';
+    const methodDisplay = isTr ? `${getAssetLabel(t.method)} → ${getAssetLabel(t.targetAsset)}` : getAssetLabel(t.method);
+    const instHint = t.isInstallmentSlice
+        ? `<div class="text-[10px] text-gray-400">총 ${t.totalAmount.toLocaleString()}원${t.instIndex > 1 ? ` · 원결제 ${t.originalDate.slice(2).replace(/-/g, '.')}` : ''}</div>`
+        : '';
+    const borderCls = t.isPreTransfer ? 'border-blue-100' : 'border-gray-200';
+
+    return `
+        <div class="bg-white p-3 rounded-2xl border ${borderCls} space-y-1.5 text-xs">
+            <div class="flex justify-between items-center gap-2">
+                <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+                    <span class="text-[11px] font-bold text-gray-500 whitespace-nowrap">${shortDate}</span>
+                    ${getOwnerBadgeHtml(t.user)}
+                    <span class="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 font-bold whitespace-nowrap">${escHtml(t.type)}</span>
+                    <span class="font-bold text-amber-900 truncate">${escHtml(t.catMain)}${t.catSub ? '/' + escHtml(t.catSub) : ''}</span>
+                </div>
+                <span class="font-bold text-sm shrink-0 whitespace-nowrap ${amtColor}">${sign}${Number(t.displayAmount).toLocaleString()}원</span>
+            </div>
+            <div class="flex items-center gap-1.5 flex-wrap text-sm font-bold text-gray-800 leading-snug break-words">
+                ${autoBadge}${preBadge}${incBadge}${instBadge}<span>${escHtml(t.memo)}</span>
+            </div>
+            ${instHint}
+            <div class="flex justify-between items-center gap-2 pt-1.5 border-t border-gray-100">
+                <span class="text-[11px] text-gray-500 truncate">${escHtml(methodDisplay)}</span>
+                <div class="flex gap-1.5 shrink-0">
+                    <button onclick="startEditTx('${t.id}')" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg font-bold text-[11px]">수정</button>
+                    <button onclick="deleteTx('${t.id}')" class="px-2.5 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg font-bold text-[11px]">삭제</button>
+                </div>
+            </div>
+        </div>`;
 }
 
 function renderListView(passedEntries) {
@@ -1467,6 +1606,11 @@ function renderListView(passedEntries) {
     }
     entries.sort((a, b) => b.displayDate.localeCompare(a.displayDate) || compareKorean(a.memo, b.memo));
 
+    const normalEntries = entries.filter(t => !t.isPreTransfer);
+    const preEntries = entries.filter(t => !!t.isPreTransfer);
+    const preSum = preEntries.reduce((s, t) => s + (Number(t.displayAmount) || 0), 0);
+    const isPreOpen = !!keyword || txListPreTransferOpen;
+
     const tbody = document.getElementById('transactionListTable');
     const cardList = document.getElementById('transactionCardList');
 
@@ -1476,99 +1620,49 @@ function renderListView(passedEntries) {
         return;
     }
 
-    // 1. PC 5열 압축 표 렌더링 (날짜/사용자 · 분류/수단 · 내용 · 금액 · 관리)
+    // 1. PC 5열 압축 표 렌더링 (일반 내역 + 하단 접이식 사전이체 묶음)
     if (tbody) {
-        tbody.innerHTML = entries.map(t => {
-            const b = getTypeBehavior(t.type), isTr = (b === 'transfer' || b === 'voucher');
-            const isIncTransfer = isTr && isTxIncludedInExpense(t);
-            const amtColor = b === 'income' ? 'text-blue-600' : (b === 'expense' ? 'text-rose-500' : 'text-purple-600');
-            const sign = b === 'income' ? '+' : (b === 'expense' ? '-' : '');
-            const instBadge = t.isInstallmentSlice
-                ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-pink-100 text-pink-800 font-bold mr-1 whitespace-nowrap">${t.instIndex}/${t.instMonths}회차</span>`
-                : '';
-            const autoBadge = t.fromAutoTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 font-bold mr-1 whitespace-nowrap">정기</span>` : '';
-            const preBadge = t.isPreTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold mr-1 whitespace-nowrap">사전이체</span>` : '';
-            const incBadge = isIncTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 font-bold mr-1 whitespace-nowrap">고정비</span>` : '';
-            const shortDate = t.displayDate ? t.displayDate.slice(2).replace(/-/g, '.') : '';
-
-            const methodText = isTr
-                ? `${getAssetLabel(t.method)} → ${getAssetLabel(t.targetAsset)}`
-                : getAssetLabel(t.method);
-
-            const catMethodHtml = `
-                <div class="flex items-center gap-1 flex-wrap">
-                    <span class="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 font-bold shrink-0">${escHtml(t.type)}</span>
-                    <span class="font-bold text-gray-800">${escHtml(t.catMain)}</span>${t.catSub ? `<span class="text-gray-400">/${escHtml(t.catSub)}</span>` : ''}
-                </div>
-                <div class="text-[10px] ${isTr ? 'text-purple-600' : 'text-gray-500'} mt-0.5 truncate max-w-[180px]" title="${escHtml(methodText)}">${escHtml(methodText)}</div>`;
-
-            const instHint = t.isInstallmentSlice
-                ? `<div class="text-[10px] text-gray-400 mt-0.5">총 ${t.totalAmount.toLocaleString()}원${t.instIndex > 1 ? ` · 원결제 ${t.originalDate.slice(2).replace(/-/g, '.')}` : ''}</div>`
-                : '';
-
-            return `
-                <tr class="hover:bg-amber-50/40 align-middle">
-                    <td class="py-2.5 px-2.5 whitespace-nowrap">
-                        <div class="text-[11px] text-gray-500" title="${escHtml(t.displayDate)}">${shortDate}</div>
-                        <div class="mt-0.5">${getOwnerBadgeHtml(t.user)}</div>
-                    </td>
-                    <td class="py-2.5 px-2.5 leading-snug">${catMethodHtml}</td>
-                    <td class="py-2.5 px-2.5 text-gray-800 leading-snug break-words">
-                        <div>${autoBadge}${preBadge}${incBadge}${instBadge}${escHtml(t.memo)}</div>
-                        ${instHint}
-                    </td>
-                    <td class="py-2.5 px-2.5 text-right font-bold whitespace-nowrap ${amtColor}">${sign}${Number(t.displayAmount).toLocaleString()}원</td>
-                    <td class="py-2.5 px-2 text-center whitespace-nowrap space-x-1">
-                        <button onclick="startEditTx('${t.id}')" class="px-2 py-0.5 bg-gray-100 hover:bg-gray-200 rounded text-gray-700 font-bold">수정</button>
-                        <button onclick="deleteTx('${t.id}')" class="px-2 py-0.5 bg-red-50 hover:bg-red-100 rounded text-red-600 font-bold">삭제</button>
+        let rowsHtml = normalEntries.map(t => buildTxListTableRowHtml(t, false)).join('');
+        if (preEntries.length > 0) {
+            rowsHtml += `
+                <tr onclick="toggleTxListPreTransfer()" class="bg-blue-50/70 hover:bg-blue-100/70 ${keyword ? '' : 'cursor-pointer'} select-none border-t border-blue-200">
+                    <td colspan="5" class="py-2.5 px-3">
+                        <div class="flex justify-between items-center gap-2 text-xs">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                                <span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px]">사전이체 내역</span>
+                                <span class="font-bold text-blue-900">${preEntries.length}건</span>
+                                <span class="text-[11px] text-blue-700 font-bold">· 합계 ${preSum.toLocaleString()}원</span>
+                                ${keyword ? '<span class="text-[10px] text-blue-600">(검색 자동 펼침)</span>' : ''}
+                            </div>
+                            ${!keyword ? `<span class="text-[11px] text-blue-700 font-bold whitespace-nowrap">${isPreOpen ? '접기 ▲' : '펼치기 ▼'}</span>` : ''}
+                        </div>
                     </td>
                 </tr>`;
-        }).join('');
+            if (isPreOpen) {
+                rowsHtml += preEntries.map(t => buildTxListTableRowHtml(t, true)).join('');
+            }
+        }
+        tbody.innerHTML = rowsHtml;
     }
 
-    // 2. 모바일 카드형 리스트 렌더링
+    // 2. 모바일 카드형 리스트 렌더링 (일반 내역 + 하단 접이식 사전이체 묶음)
     if (cardList) {
-        cardList.innerHTML = entries.map(t => {
-            const b = getTypeBehavior(t.type), isTr = (b === 'transfer' || b === 'voucher');
-            const isIncTransfer = isTr && isTxIncludedInExpense(t);
-            const amtColor = b === 'income' ? 'text-blue-600' : (b === 'expense' ? 'text-rose-500' : 'text-purple-600');
-            const sign = b === 'income' ? '+' : (b === 'expense' ? '-' : '');
-            const instBadge = t.isInstallmentSlice
-                ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-pink-100 text-pink-800 font-bold whitespace-nowrap">${t.instIndex}/${t.instMonths}회차</span>`
-                : '';
-            const autoBadge = t.fromAutoTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 font-bold whitespace-nowrap">정기</span>` : '';
-            const preBadge = t.isPreTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold whitespace-nowrap">사전이체</span>` : '';
-            const incBadge = isIncTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 font-bold whitespace-nowrap">고정비</span>` : '';
-            const shortDate = t.displayDate ? t.displayDate.slice(2).replace(/-/g, '.') : '';
-            const methodDisplay = isTr ? `${getAssetLabel(t.method)} → ${getAssetLabel(t.targetAsset)}` : getAssetLabel(t.method);
-            const instHint = t.isInstallmentSlice
-                ? `<div class="text-[10px] text-gray-400">총 ${t.totalAmount.toLocaleString()}원${t.instIndex > 1 ? ` · 원결제 ${t.originalDate.slice(2).replace(/-/g, '.')}` : ''}</div>`
-                : '';
-
-            return `
-                <div class="bg-white p-3 rounded-2xl border border-gray-200 space-y-1.5 text-xs">
-                    <div class="flex justify-between items-center gap-2">
-                        <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
-                            <span class="text-[11px] font-bold text-gray-500 whitespace-nowrap">${shortDate}</span>
-                            ${getOwnerBadgeHtml(t.user)}
-                            <span class="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 font-bold whitespace-nowrap">${escHtml(t.type)}</span>
-                            <span class="font-bold text-amber-900 truncate">${escHtml(t.catMain)}${t.catSub ? '/' + escHtml(t.catSub) : ''}</span>
+        let cardsHtml = normalEntries.map(buildTxListMobileCardHtml).join('');
+        if (preEntries.length > 0) {
+            cardsHtml += `
+                <div class="bg-blue-50/60 rounded-2xl border border-blue-200 overflow-hidden">
+                    <div onclick="toggleTxListPreTransfer()" class="px-3.5 py-2.5 flex justify-between items-center gap-2 ${keyword ? '' : 'cursor-pointer hover:bg-blue-50'} select-none text-xs">
+                        <div class="flex items-center gap-1.5 min-w-0">
+                            <span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px] shrink-0">사전이체 내역</span>
+                            <span class="font-bold text-blue-900 whitespace-nowrap">${preEntries.length}건</span>
+                            <span class="text-[11px] text-blue-700 font-bold truncate">· 합계 ${preSum.toLocaleString()}원</span>
                         </div>
-                        <span class="font-bold text-sm shrink-0 whitespace-nowrap ${amtColor}">${sign}${Number(t.displayAmount).toLocaleString()}원</span>
+                        <span class="text-[11px] text-blue-700 font-bold whitespace-nowrap shrink-0">${keyword ? '검색 펼침' : (isPreOpen ? '접기 ▲' : '펼치기 ▼')}</span>
                     </div>
-                    <div class="flex items-center gap-1.5 flex-wrap text-sm font-bold text-gray-800 leading-snug break-words">
-                        ${autoBadge}${preBadge}${incBadge}${instBadge}<span>${escHtml(t.memo)}</span>
-                    </div>
-                    ${instHint}
-                    <div class="flex justify-between items-center gap-2 pt-1.5 border-t border-gray-100">
-                        <span class="text-[11px] text-gray-500 truncate">${escHtml(methodDisplay)}</span>
-                        <div class="flex gap-1.5 shrink-0">
-                            <button onclick="startEditTx('${t.id}')" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg font-bold text-[11px]">수정</button>
-                            <button onclick="deleteTx('${t.id}')" class="px-2.5 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg font-bold text-[11px]">삭제</button>
-                        </div>
-                    </div>
+                    ${isPreOpen ? `<div class="border-t border-blue-200 p-2 space-y-2 bg-white/70">${preEntries.map(buildTxListMobileCardHtml).join('')}</div>` : ''}
                 </div>`;
-        }).join('');
+        }
+        cardList.innerHTML = cardsHtml;
     }
 }
 
