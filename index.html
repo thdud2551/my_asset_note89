@@ -314,7 +314,7 @@
               <span id="cfHiddenZeroCount" class="text-[11px] text-gray-400 font-medium"></span>
             </div>
             <div class="flex justify-between items-center gap-2">
-              <p class="text-[11px] text-gray-500">카드를 클릭하면 상세·대금 정산 팝업이 열립니다.</p>
+              <p class="text-[11px] text-gray-500">카드를 클릭하면 상세·사전이체·정산 팝업이 열립니다.</p>
               <label class="flex items-center space-x-1 text-[11px] font-bold text-pink-800 cursor-pointer shrink-0">
                 <input type="checkbox" id="cfHideZeroCardsChk" onchange="toggleCfHideZeroCards(this.checked)" checked class="rounded accent-pink-500">
                 <span>0원 숨기기</span>
@@ -1164,7 +1164,7 @@
                 </div>
                 <div>
                   <label class="block text-xs font-bold text-gray-600 mb-1">연결 출금 계좌</label>
-                  <select id="cardLinkedAccount" class="w-full p-2 border border-gray-300 rounded-xl text-xs bg-white"></select>
+                  <select id="cardLinkedAccount" onchange="updateCardPreTransferPreview()" class="w-full p-2 border border-gray-300 rounded-xl text-xs bg-white"></select>
                 </div>
               </div>
               <div class="bg-gray-50/80 p-3 rounded-xl border border-gray-200 grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
@@ -1210,6 +1210,20 @@
                 <div>
                   <label class="block text-xs font-bold text-blue-900 mb-1">초기 리볼빙 이월잔액 (원)</label>
                   <input type="text" inputmode="numeric" id="cardRevolving" oninput="formatCommaInput(this)" placeholder="0" value="0" class="w-full p-2 border border-blue-200 rounded-xl text-xs text-right">
+                </div>
+              </div>
+              <!-- 신용카드 결제 전 사전 계좌이동 원천 계좌 설정 -->
+              <div id="cardPreTransferWrap" class="bg-indigo-50/50 p-3.5 rounded-xl border border-indigo-200 space-y-2.5">
+                <label class="flex items-center space-x-2 text-xs cursor-pointer">
+                  <input type="checkbox" id="cardUsePreTransfer" onchange="toggleCardPreTransferFields(this.checked)" class="rounded accent-indigo-600">
+                  <span class="font-bold text-indigo-900">결제 전 다른 계좌에서 사전이체 (원천 계좌 연동)</span>
+                </label>
+                <div id="cardPreTransferBox" class="hidden pt-2 border-t border-indigo-200 space-y-2">
+                  <div>
+                    <label class="block text-xs font-bold text-indigo-900 mb-1">원천 계좌 (카드 대금을 먼저 보낼 통장)</label>
+                    <select id="cardPreTransferFrom" onchange="updateCardPreTransferPreview()" class="w-full p-2 bg-white border border-indigo-200 rounded-xl text-xs"></select>
+                  </div>
+                  <div id="cardPreTransferRouteHint" class="text-[11px] text-indigo-800 bg-white/80 px-2.5 py-1.5 rounded-lg border border-indigo-100"></div>
                 </div>
               </div>
               <div class="flex justify-end">

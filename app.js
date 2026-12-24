@@ -185,6 +185,7 @@ function migrateDbData() {
     });
     (db.assets || []).forEach(a => {
         if (a.linkedAccount) a.linkedAccount = resolveToAssetId(a.linkedAccount);
+        if (a.preTransferFrom) a.preTransferFrom = resolveToAssetId(a.preTransferFrom);
     });
     db.transactions.forEach(t => {
         if (t.method) t.method = resolveToAssetId(t.method);
@@ -1122,7 +1123,12 @@ function handleTxSubmit(e) {
 
     if (editId) {
         const target = db.transactions.find(t => t.id === editId);
-        if (target) Object.assign(target, { date, user, type, catMain, catSub, method, targetAsset, memo, amount, installmentMonths });
+        if (target) {
+            if (target.date !== date || resolveToAssetId(target.method) !== resolveToAssetId(method)) {
+                delete target.billingYMOverride;
+            }
+            Object.assign(target, { date, user, type, catMain, catSub, method, targetAsset, memo, amount, installmentMonths });
+        }
     } else {
         db.transactions.push({ id: 'TX_' + Date.now(), date, user, type, catMain, catSub, method, targetAsset, memo, amount, installmentMonths });
     }
@@ -1187,8 +1193,19 @@ function deleteTx(id) {
     if (!t) return;
     const months = Number(t.installmentMonths) || 1;
 
-    // 1. 정기 지출과 연결된 사전 계좌이동 내역 단독 삭제 시 안내 (방식 A 선반영 상태 포함)
+    // 1. 사전 계좌이동 내역 단독 삭제 시 안내 (신용카드 / 정기 지출 분기)
     if (t.isPreTransfer) {
+        if (t.preTransferCardId) {
+            const kindTxt = t.preTransferKind === 'card_prepay' ? '신용카드 선결제' : '신용카드 결제 대금';
+            const msg = `'${t.memo}' (${t.date} · ${Number(t.amount).toLocaleString()}원)은(는) ${kindTxt}과 연결된 사전 계좌이동 내역입니다.\n\n삭제하면 [결제·출금]의 사전이체 완료 표시도 해제됩니다.\n이 이체 내역만 삭제하시겠습니까?`;
+            if (confirm(msg)) {
+                db.transactions = db.transactions.filter(x => x.id !== id);
+                if (document.getElementById('editTxId').value === id) resetTxForm();
+                saveDb();
+            }
+            return;
+        }
+
         const linkedMain = db.transactions.find(x =>
             (t.linkedAutoMainTxId && x.id === t.linkedAutoMainTxId) ||
             x.linkedPreTransferTxId === t.id ||
@@ -1556,7 +1573,7 @@ function renderListView(passedEntries) {
 }
 
 // =========================================================
-// [2. 결제·출금] 로직 (모바일 카드목록 접기 · 모바일 카드형 리스트 · 결제 대금 정산)
+// [2. 결제·출금] 로직 (신용카드 사전이체 · 선결제 사전이체 · 건별 청구월 이동)
 // =========================================================
 function getCardBillingPeriod(card, billY, billM) {
     const offsetMap = { '전전월': -2, '전월': -1, '당월': 0 };
@@ -1573,11 +1590,72 @@ function findFirstBillingYMForTx(card, txDateStr) {
     }
     return { y: ty, m: tm };
 }
+function getEffectiveFirstBillingYMForTx(card, tx) {
+    const autoFirst = findFirstBillingYMForTx(card, tx.date);
+    if (tx.billingYMOverride && /^\d{4}-\d{2}$/.test(tx.billingYMOverride)) {
+        const [oy, om] = tx.billingYMOverride.split('-').map(Number);
+        return { firstBill: { y: oy, m: om }, autoFirst, isShifted: tx.billingYMOverride !== formatYM(autoFirst.y, autoFirst.m) };
+    }
+    return { firstBill: autoFirst, autoFirst, isShifted: false };
+}
 function isItemPrepaid(txId, instIdx) {
     return db.cardEvents.some(e => e.type === 'prepay_item' && e.txId === txId && (e.installmentIndex === instIdx || (Array.isArray(e.prepaidIndices) && e.prepaidIndices.includes(instIdx))));
 }
 function isCardEventMatch(ev, card) {
     return ev.cardId ? ev.cardId === card.id : ev.cardName === card.name;
+}
+function isCardBillingMonthSettled(card, ym) {
+    return db.cardEvents.some(e => e.type === 'settlement' && isCardEventMatch(e, card) && e.billingYM === ym);
+}
+
+// 신용카드 사전이체 설정·조회·생성 헬퍼
+function getCardPreTransferInfo(card) {
+    if (!card || card.group !== 'card' || card.type !== '신용카드' || !card.usePreTransfer) return null;
+    const fromId = resolveToAssetId(card.preTransferFrom);
+    const targetId = resolveToAssetId(card.linkedAccount);
+    if (!fromId || !targetId || fromId === targetId) return null;
+    return { fromId, targetId };
+}
+function findCardBillPreTransferTx(cardId, billingYM) {
+    return (db.transactions || []).find(t =>
+        t.isPreTransfer &&
+        t.preTransferCardId === cardId &&
+        t.preTransferBillingYM === billingYM &&
+        t.preTransferKind !== 'card_prepay'
+    ) || null;
+}
+function createCardPreTransferTxRecord(card, preFromId, targetAccId, date, amount, billingYM, kind = 'card_bill', customMemo = '') {
+    const transferTypeName = getTypeNameByBehavior('transfer');
+    const trCatTree = db.categories[transferTypeName] || {};
+    const trMain = trCatTree['계좌이동'] ? '계좌이동' : (Object.keys(trCatTree)[0] || '계좌이동');
+    const trSubs = trCatTree[trMain] || [];
+    const trSub = trSubs.includes('생활비 이체') ? '생활비 이체' : (trSubs.includes('내 계좌 이동') ? '내 계좌 이동' : (trSubs[0] || ''));
+    const billM = Number((billingYM || '').split('-')[1]) || cfMonth;
+    const txId = 'TX_PRE_CARD_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+    const memo = customMemo || (kind === 'card_prepay'
+        ? `[사전이체] ${getAssetLabel(card.id)} 선결제`
+        : `[사전이체] ${getAssetLabel(card.id)} (${billM}월분)`);
+
+    db.transactions.push({
+        id: txId,
+        date,
+        user: card.owner || db.config.defaultUser || db.users[0],
+        type: transferTypeName,
+        catMain: trMain,
+        catSub: trSub,
+        method: resolveToAssetId(preFromId),
+        targetAsset: resolveToAssetId(targetAccId),
+        memo,
+        amount,
+        installmentMonths: 1,
+        includeInExpense: false,
+        isPreTransfer: true,
+        preTransferKind: kind,
+        preTransferCardId: card.id,
+        preTransferBillingYM: billingYM,
+        preTransferForName: `${card.name} (${billM}월)`
+    });
+    return txId;
 }
 
 function computeCardBillForMonth(card, billY, billM, filterByUser = false) {
@@ -1586,16 +1664,29 @@ function computeCardBillForMonth(card, billY, billM, filterByUser = false) {
         if (filterByUser && !matchesGlobalUser(t.user)) return;
         const mAsset = findAsset(t.method);
         if (!mAsset || mAsset.id !== card.id || getTypeBehavior(t.type) !== 'expense') return;
-        const months = Number(t.installmentMonths) || 1, firstBill = findFirstBillingYMForTx(card, t.date);
+        const months = Number(t.installmentMonths) || 1;
+        const { firstBill, autoFirst, isShifted } = getEffectiveFirstBillingYMForTx(card, t);
+
         if (months === 1) {
             if (firstBill.y === billY && firstBill.m === billM) {
-                items.push({ txId: t.id, user: t.user, date: t.date, memo: t.memo, catMain: t.catMain, catSub: t.catSub, totalAmount: Number(t.amount), billAmount: Number(t.amount), installmentMonths: 1, installmentIndex: 1, isPrepaid: isItemPrepaid(t.id, 1) });
+                items.push({
+                    txId: t.id, user: t.user, date: t.date, memo: t.memo, catMain: t.catMain, catSub: t.catSub,
+                    totalAmount: Number(t.amount), billAmount: Number(t.amount),
+                    installmentMonths: 1, installmentIndex: 1, isPrepaid: isItemPrepaid(t.id, 1),
+                    isBillingShifted: isShifted, autoSliceYM: formatYM(autoFirst.y, autoFirst.m)
+                });
             }
         } else {
             const diff = (billY - firstBill.y) * 12 + (billM - firstBill.m);
             if (diff >= 0 && diff < months) {
                 const idx = diff + 1, base = Math.floor(Number(t.amount) / months), rem = Number(t.amount) - (base * months);
-                items.push({ txId: t.id, user: t.user, date: t.date, memo: t.memo, catMain: t.catMain, catSub: t.catSub, totalAmount: Number(t.amount), billAmount: idx === 1 ? base + rem : base, installmentMonths: months, installmentIndex: idx, isPrepaid: isItemPrepaid(t.id, idx) });
+                const autoSlice = addMonthToYM(autoFirst.y, autoFirst.m, diff);
+                items.push({
+                    txId: t.id, user: t.user, date: t.date, memo: t.memo, catMain: t.catMain, catSub: t.catSub,
+                    totalAmount: Number(t.amount), billAmount: idx === 1 ? base + rem : base,
+                    installmentMonths: months, installmentIndex: idx, isPrepaid: isItemPrepaid(t.id, idx),
+                    isBillingShifted: isShifted, autoSliceYM: formatYM(autoSlice.y, autoSlice.m)
+                });
             }
         }
     });
@@ -1799,7 +1890,7 @@ function renderCfCardBillingBoxes() {
     }
 
     const visibleBills = cfHideZeroCards
-        ? bills.filter(b => b.grossAmount > 0 || b.remainingAmount > 0 || !!b.settlement)
+        ? bills.filter(b => b.grossAmount > 0 || b.remainingAmount > 0 || !!b.settlement || !!findCardBillPreTransferTx(b.card.id, b.billingYM))
         : bills;
     const hiddenCount = bills.length - visibleBills.length;
 
@@ -1820,9 +1911,16 @@ function renderCfCardBillingBoxes() {
     grid.innerHTML = visibleBills.map(bill => {
         const card = bill.card;
         const pre = bill.itemPrepaidSum + bill.amountPrepaidSum;
+        const cardPreTx = findCardBillPreTransferTx(card.id, bill.billingYM);
         const badge = bill.settlement
             ? `<span class="text-[10px] bg-green-100 text-green-800 px-1.5 py-0.5 rounded font-bold shrink-0">결제완료</span>`
             : `<span class="text-[10px] bg-pink-100 text-pink-800 px-1.5 py-0.5 rounded font-bold shrink-0">${cfMonth}월 ${card.payDay}일 결제</span>`;
+        const preDoneLine = cardPreTx
+            ? `<div class="flex items-center justify-between gap-1 pt-1 border-t border-emerald-100 text-[10px] text-emerald-800 font-bold">
+                 <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 shrink-0">이체완료</span>
+                 <span class="truncate">${cardPreTx.date.slice(5).replace('-', '/')} · ${Number(cardPreTx.amount).toLocaleString()}원</span>
+               </div>`
+            : '';
 
         return `
             <div onclick="openCardDetailModal('${card.id}')" class="bg-white p-3.5 rounded-2xl border border-pink-200 hover:border-pink-400 hover:shadow-md cursor-pointer transition space-y-1.5">
@@ -1842,6 +1940,7 @@ function renderCfCardBillingBoxes() {
                         <span class="text-[11px] text-pink-500 font-bold">&gt;</span>
                     </div>
                 </div>
+                ${preDoneLine}
             </div>`;
     }).join('');
 }
@@ -1851,27 +1950,70 @@ function openCardDetailModal(cardId) {
     if (!card) return;
     const bill = computeCardBillForMonth(card, cfYear, cfMonth, false);
     const pre = bill.itemPrepaidSum + bill.amountPrepaidSum;
+    const preInfo = getCardPreTransferInfo(card);
+    const cardPreTx = findCardBillPreTransferTx(card.id, bill.billingYM);
+
+    let preTransferSectionHtml = '';
+    if (cardPreTx) {
+        preTransferSectionHtml = `
+            <div class="bg-emerald-50/70 p-3 rounded-2xl border border-emerald-200 flex flex-wrap justify-between items-center gap-2 text-xs">
+                <div class="min-w-0 space-y-0.5">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">사전이체 완료</span>
+                        <span class="text-[11px] text-gray-600 truncate">${escHtml(getAssetLabel(cardPreTx.method))} → ${escHtml(getAssetLabel(cardPreTx.targetAsset))}</span>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2 ml-auto shrink-0">
+                    <span class="text-[11px] font-bold text-emerald-900 whitespace-nowrap">이체일 ${cardPreTx.date}</span>
+                    <span class="text-emerald-300">|</span>
+                    <span class="text-[11px] font-bold text-emerald-900 whitespace-nowrap">${Number(cardPreTx.amount).toLocaleString()}원</span>
+                    <button type="button" onclick="cancelCardPreTransferTx('${cardPreTx.id}', '${card.id}')" class="px-2 py-1 bg-white hover:bg-red-50 border border-red-200 text-red-600 rounded-lg text-[10px] font-bold whitespace-nowrap">이체 취소</button>
+                </div>
+            </div>`;
+    } else if (preInfo && !bill.settlement) {
+        preTransferSectionHtml = `
+            <div class="bg-blue-50/60 p-3 rounded-2xl border border-blue-200 flex flex-wrap justify-between items-center gap-2 text-xs">
+                <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                        <span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px] shrink-0">사전이체</span>
+                        <span class="text-[11px] font-bold text-blue-900 truncate">${escHtml(getAssetLabel(preInfo.fromId))} → ${escHtml(getAssetLabel(preInfo.targetId))}</span>
+                    </div>
+                </div>
+                <button type="button" onclick="openCardPreTransferModal('${card.id}')" class="px-2.5 py-1.5 bg-blue-500 hover:bg-blue-600 text-white rounded-xl text-[11px] font-bold whitespace-nowrap shadow-sm ml-auto shrink-0">사전이체 반영</button>
+            </div>`;
+    }
 
     const itemsHtml = bill.items.length === 0
         ? `<div class="text-xs text-gray-400 py-5 text-center bg-gray-50 rounded-xl">이번 달 청구 대상 내역이 없습니다.</div>`
-        : `<div class="space-y-1.5 max-h-[260px] overflow-y-auto pr-1">${bill.items.map(it => `
-            <div class="flex justify-between items-center p-2.5 rounded-xl border ${it.isPrepaid ? 'bg-gray-50 border-gray-200 opacity-60' : 'bg-pink-50/30 border-pink-100'} text-xs">
-                <div class="min-w-0 pr-2">
+        : `<div class="space-y-1.5 max-h-[260px] overflow-y-auto pr-1">${bill.items.map(it => {
+            const origY = Number(it.autoSliceYM.split('-')[0]);
+            const origM = Number(it.autoSliceYM.split('-')[1]);
+            const origLabel = (origY === cfYear) ? `${origM}월` : `${String(origY).slice(2)}.${origM}월`;
+            const shiftedBadge = it.isBillingShifted
+                ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 font-bold whitespace-nowrap">이동됨 (원래 ${origLabel})</span>`
+                : '';
+            return `
+            <div class="flex justify-between items-center p-2.5 rounded-xl border ${it.isPrepaid ? 'bg-gray-50 border-gray-200 opacity-60' : 'bg-pink-50/30 border-pink-100'} text-xs gap-2">
+                <div class="min-w-0 flex-1">
                     <div class="font-bold text-gray-800 flex items-center gap-1 flex-wrap">
                         <span class="text-[10px] px-1 py-0.5 rounded bg-gray-100 text-gray-600">${escHtml(it.user)}</span>
                         <span class="truncate">${escHtml(it.memo)}</span>
                         ${it.installmentMonths > 1 ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-pink-100 text-pink-800">${it.installmentIndex}/${it.installmentMonths}회차</span>` : ''}
+                        ${shiftedBadge}
                     </div>
                     <div class="text-[10px] text-gray-400 mt-0.5">${it.date} · ${escHtml(it.catMain)}${it.installmentMonths > 1 ? ` (총 ${it.totalAmount.toLocaleString()}원)` : ''}</div>
                 </div>
-                <div class="flex items-center gap-2 shrink-0">
-                    <span class="font-bold ${it.isPrepaid ? 'line-through text-gray-400' : 'text-gray-800'}">${it.billAmount.toLocaleString()}원</span>
+                <div class="flex items-center gap-1.5 shrink-0">
+                    <span class="font-bold whitespace-nowrap ${it.isPrepaid ? 'line-through text-gray-400' : 'text-gray-800'}">${it.billAmount.toLocaleString()}원</span>
                     ${it.isPrepaid
-                        ? `<span class="text-[10px] bg-gray-200 text-gray-600 px-1.5 py-0.5 rounded font-bold">선결제됨</span>`
-                        : (!bill.settlement ? `<button onclick="openItemPrepayModal('${card.id}', '${it.txId}', ${it.installmentIndex}, ${it.installmentMonths}, ${it.billAmount}, ${it.totalAmount})" class="px-2 py-1 bg-orange-400 hover:bg-orange-500 text-white rounded-lg text-[10px] font-bold">선결제</button>` : '')
+                        ? `<span class="text-[10px] bg-gray-200 text-gray-600 px-1.5 py-0.5 rounded font-bold whitespace-nowrap">선결제됨</span>`
+                        : (!bill.settlement ? `
+                            <button type="button" onclick="openShiftBillingMonthModal('${card.id}', '${it.txId}')" title="청구월 이동 (앞달·다음달)" class="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-800 rounded-lg text-[10px] font-bold whitespace-nowrap">월이동</button>
+                            <button type="button" onclick="openItemPrepayModal('${card.id}', '${it.txId}', ${it.installmentIndex}, ${it.installmentMonths}, ${it.billAmount}, ${it.totalAmount})" class="px-2 py-1 bg-orange-400 hover:bg-orange-500 text-white rounded-lg text-[10px] font-bold whitespace-nowrap">선결제</button>` : '')
                     }
                 </div>
-            </div>`).join('')}</div>`;
+            </div>`;
+        }).join('')}</div>`;
 
     openCustomModal(`
         <div class="flex justify-between items-start gap-2 border-b border-pink-100 pb-3">
@@ -1898,6 +2040,8 @@ function openCardDetailModal(cardId) {
             </div>
         </div>
 
+        ${preTransferSectionHtml}
+
         <div class="space-y-2">
             <div class="flex justify-between text-[11px] text-gray-500">
                 <span class="font-bold">청구 포함 내역 (${bill.items.length}건 · 교차 사용 포함)</span>
@@ -1915,11 +2059,234 @@ function openCardDetailModal(cardId) {
         </div>`);
 }
 
+// 건별 청구월 이동 (방식 2: 미니 선택 팝업)
+function openShiftBillingMonthModal(cardId, txId) {
+    const card = db.assets.find(a => a.id === cardId);
+    const tx = db.transactions.find(t => t.id === txId);
+    if (!card || !tx) return;
+
+    const months = Number(tx.installmentMonths) || 1;
+    const { firstBill, autoFirst, isShifted } = getEffectiveFirstBillingYMForTx(card, tx);
+    const prevTarget = addMonthToYM(cfYear, cfMonth, -1);
+    const nextTarget = addMonthToYM(cfYear, cfMonth, 1);
+    const curSliceDiff = (cfYear - firstBill.y) * 12 + (cfMonth - firstBill.m);
+    const origSlice = addMonthToYM(autoFirst.y, autoFirst.m, curSliceDiff);
+
+    const prevYM = formatYM(prevTarget.y, prevTarget.m);
+    const nextYM = formatYM(nextTarget.y, nextTarget.m);
+    const origYM = formatYM(origSlice.y, origSlice.m);
+
+    const prevSettled = isCardBillingMonthSettled(card, prevYM);
+    const nextSettled = isCardBillingMonthSettled(card, nextYM);
+    const origSettled = isCardBillingMonthSettled(card, origYM);
+
+    openCustomModal(`
+        <div class="flex justify-between items-start gap-2 border-b border-indigo-100 pb-3">
+            <div>
+                <h3 class="title-font text-lg text-indigo-900">청구월 이동</h3>
+                <p class="text-xs text-gray-600 mt-0.5"><b>${escHtml(tx.memo)}</b> · ${Number(tx.amount).toLocaleString()}원</p>
+            </div>
+            <button type="button" onclick="openCardDetailModal('${cardId}')" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600">뒤로</button>
+        </div>
+
+        <div class="bg-indigo-50/60 p-3 rounded-xl border border-indigo-100 text-xs space-y-1">
+            <div>실제 결제일: <b>${tx.date}</b> <span class="text-gray-400">(가계부·소비분석 날짜는 그대로 유지)</span></div>
+            <div>현재 청구월: <b class="text-indigo-900">${cfYear}년 ${cfMonth}월 청구</b>${isShifted ? ` <span class="text-[11px] text-indigo-700">(원래 ${origSlice.y}년 ${origSlice.m}월)</span>` : ''}</div>
+            ${months > 1 ? `<div class="text-[11px] text-pink-700 font-bold pt-0.5">${months}개월 할부 내역은 전체 회차의 청구월이 함께 1개월씩 이동합니다.</div>` : ''}
+        </div>
+
+        <div class="space-y-2 text-xs pt-1">
+            <button type="button" ${prevSettled ? 'disabled' : ''} onclick="confirmShiftBillingMonth('${cardId}', '${txId}', -1, false)" class="w-full py-2.5 px-3 rounded-xl border font-bold flex justify-between items-center transition ${prevSettled ? 'bg-gray-50 border-gray-200 text-gray-400 cursor-not-allowed' : 'bg-white hover:bg-indigo-50 border-indigo-200 text-indigo-900'}">
+                <span>◀ 이전 달로 이동 (${prevTarget.y}년 ${prevTarget.m}월 청구)</span>
+                <span class="text-[11px]">${prevSettled ? '정산 완료됨' : '이동'}</span>
+            </button>
+            <button type="button" ${nextSettled ? 'disabled' : ''} onclick="confirmShiftBillingMonth('${cardId}', '${txId}', 1, false)" class="w-full py-2.5 px-3 rounded-xl border font-bold flex justify-between items-center transition ${nextSettled ? 'bg-gray-50 border-gray-200 text-gray-400 cursor-not-allowed' : 'bg-white hover:bg-indigo-50 border-indigo-200 text-indigo-900'}">
+                <span>▶ 다음 달로 이동 (${nextTarget.y}년 ${nextTarget.m}월 청구)</span>
+                <span class="text-[11px]">${nextSettled ? '정산 완료됨' : '이동'}</span>
+            </button>
+            ${isShifted ? `
+                <button type="button" ${origSettled ? 'disabled' : ''} onclick="confirmShiftBillingMonth('${cardId}', '${txId}', 0, true)" class="w-full py-2.5 px-3 rounded-xl border font-bold flex justify-between items-center transition ${origSettled ? 'bg-gray-50 border-gray-200 text-gray-400 cursor-not-allowed' : 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-900'}">
+                    <span>원래 청구월로 되돌리기 (${origSlice.y}년 ${origSlice.m}월)</span>
+                    <span class="text-[11px]">${origSettled ? '정산 완료됨' : '원복'}</span>
+                </button>` : ''}
+        </div>`);
+}
+
+function confirmShiftBillingMonth(cardId, txId, deltaMonths, resetToAuto) {
+    const card = db.assets.find(a => a.id === cardId);
+    const tx = db.transactions.find(t => t.id === txId);
+    if (!card || !tx) return;
+
+    const hasPrepay = db.cardEvents.some(e => e.type === 'prepay_item' && e.txId === txId);
+    if (hasPrepay) return alert('이미 선결제된 회차가 있는 내역은 청구월을 이동할 수 없습니다.');
+
+    const months = Number(tx.installmentMonths) || 1;
+    const { firstBill, autoFirst } = getEffectiveFirstBillingYMForTx(card, tx);
+    const autoFirstYM = formatYM(autoFirst.y, autoFirst.m);
+    const targetFirst = resetToAuto ? autoFirst : addMonthToYM(firstBill.y, firstBill.m, deltaMonths);
+    const targetFirstYM = formatYM(targetFirst.y, targetFirst.m);
+
+    // 이동할 월(할부의 경우 전체 회차 월) 중 이미 정산 완료된 달이 있으면 차단
+    for (let i = 0; i < months; i++) {
+        const sliceYMObj = addMonthToYM(targetFirst.y, targetFirst.m, i);
+        const sliceYM = formatYM(sliceYMObj.y, sliceYMObj.m);
+        if (isCardBillingMonthSettled(card, sliceYM)) {
+            return alert(`이미 결제 정산이 완료된 달(${sliceYMObj.y}년 ${sliceYMObj.m}월)로는 이동할 수 없습니다.`);
+        }
+    }
+
+    if (targetFirstYM === autoFirstYM) {
+        delete tx.billingYMOverride;
+    } else {
+        tx.billingYMOverride = targetFirstYM;
+    }
+    saveDb();
+    openCardDetailModal(cardId);
+}
+
+// 신용카드 결제 전 사전 계좌이동 미니 팝업
+function openCardPreTransferModal(cardId) {
+    const card = db.assets.find(a => a.id === cardId);
+    if (!card) return;
+    const preInfo = getCardPreTransferInfo(card);
+    if (!preInfo) return alert('카드 설정에서 사전이체 원천 계좌를 먼저 지정해 주세요.');
+
+    const bill = computeCardBillForMonth(card, cfYear, cfMonth, false);
+    if (findCardBillPreTransferTx(card.id, bill.billingYM)) {
+        return alert('이미 이번 달 사전이체가 반영되어 있습니다.');
+    }
+
+    const baseAmt = bill.remainingAmount > 0 ? bill.remainingAmount : 0;
+    const defaultDate = formatYMD(new Date());
+
+    openCustomModal(`
+        <div class="flex justify-between items-start gap-2 border-b border-blue-100 pb-3">
+            <div>
+                <h3 class="title-font text-lg text-blue-900">카드 대금 사전이체 반영</h3>
+                <p class="text-xs text-gray-600 mt-0.5"><b>${escHtml(getAssetLabel(card.id))}</b> (${cfYear}년 ${cfMonth}월 청구분)</p>
+            </div>
+            <button type="button" onclick="openCardDetailModal('${card.id}')" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600">뒤로</button>
+        </div>
+
+        <div class="bg-blue-50/70 p-3 rounded-xl border border-blue-100 text-xs space-y-1">
+            <div class="text-blue-900 font-bold">${escHtml(getAssetLabel(preInfo.fromId))} → ${escHtml(getAssetLabel(preInfo.targetId))}</div>
+            <div class="text-[11px] text-gray-500">남은 청구 예정액: <b class="text-gray-700">${baseAmt.toLocaleString()}원</b> (더 넉넉하게 이체할 경우 아래에서 수정)</div>
+        </div>
+
+        <div class="space-y-3 text-xs pt-1">
+            <div>
+                <label class="block font-bold text-gray-600 mb-1">실제 이체일</label>
+                <div class="flex items-center gap-2">
+                    <input type="date" id="cardPreModalDate" value="${defaultDate}" class="flex-1 p-2 border border-gray-300 rounded-xl font-bold">
+                    <button type="button" onclick="document.getElementById('cardPreModalDate').value=formatYMD(new Date())" class="px-3 py-2 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 rounded-xl font-bold whitespace-nowrap">오늘</button>
+                </div>
+            </div>
+            <div>
+                <label class="block font-bold text-gray-600 mb-1">사전이체 금액 (원)</label>
+                <div class="relative">
+                    <input type="text" inputmode="numeric" id="cardPreModalAmt" oninput="formatCommaInput(this)" value="${baseAmt > 0 ? formatNumberToInput(baseAmt) : ''}" placeholder="이체한 금액 입력" class="w-full p-2.5 pr-8 border border-blue-300 rounded-xl text-sm font-bold text-right focus:outline-none">
+                    <button type="button" onclick="clearNumericInput('cardPreModalAmt')" title="금액 지우기" class="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 text-xs font-bold">×</button>
+                </div>
+                <div class="flex flex-wrap gap-1.5 mt-2">
+                    <button type="button" onclick="roundUpInputByUnit('cardPreModalAmt', 1000)" class="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 rounded-lg text-[11px] font-bold">천원 올림</button>
+                    <button type="button" onclick="roundUpInputByUnit('cardPreModalAmt', 10000)" class="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 rounded-lg text-[11px] font-bold">만원 올림</button>
+                    ${baseAmt > 0 ? `<button type="button" onclick="setInputExactAmount('cardPreModalAmt', ${baseAmt})" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-[11px] font-bold">청구 예정액 (${baseAmt.toLocaleString()}원)</button>` : ''}
+                </div>
+            </div>
+        </div>
+
+        <p class="text-[11px] text-gray-400">확인 시 계좌이동 1건만 가계부에 즉시 기록되며, 결제일에 정산할 때 중복 이체 없이 자동 연결됩니다.</p>
+
+        <div class="flex justify-end gap-2 pt-2 border-t border-gray-100">
+            <button type="button" onclick="openCardDetailModal('${card.id}')" class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs">취소</button>
+            <button type="button" onclick="confirmCardPreTransferModal('${card.id}')" class="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white font-bold rounded-xl text-xs shadow-sm">이체 반영 확정</button>
+        </div>`);
+}
+
+function roundUpInputByUnit(inputId, unit) {
+    const inp = document.getElementById(inputId);
+    if (!inp) return;
+    const cur = parseCommaNumber(inp.value);
+    if (cur <= 0) { inp.focus(); return; }
+    inp.value = formatNumberToInput(Math.ceil(cur / unit) * unit);
+    inp.focus();
+}
+function setInputExactAmount(inputId, val) {
+    const inp = document.getElementById(inputId);
+    if (!inp) return;
+    inp.value = formatNumberToInput(val);
+    inp.focus();
+}
+
+function confirmCardPreTransferModal(cardId) {
+    const card = db.assets.find(a => a.id === cardId);
+    if (!card) return;
+    const preInfo = getCardPreTransferInfo(card);
+    if (!preInfo) return alert('사전이체 설정을 확인해 주세요.');
+
+    const billingYM = formatYM(cfYear, cfMonth);
+    if (findCardBillPreTransferTx(card.id, billingYM)) {
+        closeCustomModal();
+        return alert('이미 이번 달 사전이체가 반영되어 있습니다.');
+    }
+
+    const preDate = document.getElementById('cardPreModalDate')?.value || '';
+    const preAmt = parseCommaNumber(document.getElementById('cardPreModalAmt')?.value);
+    if (!preDate) return alert('실제 이체일을 확인해 주세요.');
+    if (preAmt <= 0) return alert('사전이체 금액을 1원 이상 입력해 주세요.');
+
+    createCardPreTransferTxRecord(card, preInfo.fromId, preInfo.targetId, preDate, preAmt, billingYM, 'card_bill');
+    saveDb();
+    openCardDetailModal(cardId);
+}
+
+function cancelCardPreTransferTx(txId, cardId) {
+    const preTx = db.transactions.find(t => t.id === txId);
+    if (!preTx) return;
+    const msg = `'${preTx.memo}' (${preTx.date} · ${Number(preTx.amount).toLocaleString()}원) 사전이체 기록을 취소하고 가계부에서 삭제하시겠습니까?`;
+    if (!confirm(msg)) return;
+    db.transactions = db.transactions.filter(t => t.id !== txId);
+    saveDb();
+    if (cardId) openCardDetailModal(cardId);
+}
+
 function getBankAccountOptionsHtml(selectedAccId) {
     const selId = resolveToAssetId(selectedAccId);
     return sortAssetsByOwnerTypeName(
         db.assets.filter(a => (a.group === 'bank' && a.type !== '선불·상품권' && a.type !== '실물자산') || (a.group === 'debt' && a.type === '마이너스통장'))
     ).map(b => `<option value="${escHtml(b.id)}" ${b.id === selId ? 'selected' : ''}>${escHtml(getAssetOptionText(b))}</option>`).join('');
+}
+
+function buildInlineCardPreTransferBoxHtml(prefix, preInfo, defaultDate, defaultAmt) {
+    if (!preInfo) return '';
+    return `
+        <div class="bg-blue-50/60 p-3 rounded-xl border border-blue-200 space-y-2">
+            <label class="flex items-center space-x-2 cursor-pointer">
+                <input type="checkbox" id="${prefix}UsePre" onchange="document.getElementById('${prefix}PreBox').classList.toggle('hidden', !this.checked)" class="rounded accent-blue-600">
+                <span class="font-bold text-blue-900">사전 계좌이동 함께 기록 <span class="font-normal text-[11px] text-blue-700">(${escHtml(getAssetLabel(preInfo.fromId))} → ${escHtml(getAssetLabel(preInfo.targetId))})</span></span>
+            </label>
+            <div id="${prefix}PreBox" class="hidden pt-2 border-t border-blue-200 space-y-2">
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="block text-[11px] font-bold text-blue-900 mb-1">사전이체일</label>
+                        <input type="date" id="${prefix}PreDate" value="${defaultDate}" class="w-full p-1.5 bg-white border border-blue-200 rounded-lg text-xs font-bold">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-bold text-blue-900 mb-1">사전이체 금액 (원)</label>
+                        <input type="text" inputmode="numeric" id="${prefix}PreAmt" oninput="formatCommaInput(this)" value="${defaultAmt > 0 ? formatNumberToInput(defaultAmt) : ''}" placeholder="이체 금액" class="w-full p-1.5 bg-white border border-blue-200 rounded-lg text-xs font-bold text-right">
+                    </div>
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                    <button type="button" onclick="roundUpInputByUnit('${prefix}PreAmt', 1000)" class="px-2 py-0.5 bg-white hover:bg-blue-100 border border-blue-200 text-blue-800 rounded-lg text-[10px] font-bold">천원 올림</button>
+                    <button type="button" onclick="roundUpInputByUnit('${prefix}PreAmt', 10000)" class="px-2 py-0.5 bg-white hover:bg-blue-100 border border-blue-200 text-blue-800 rounded-lg text-[10px] font-bold">만원 올림</button>
+                </div>
+            </div>
+        </div>`;
+}
+
+function syncItemPrepayPreAmount(amt) {
+    const inp = document.getElementById('itemPrepayPreAmt');
+    if (inp) inp.value = formatNumberToInput(amt);
 }
 
 function openItemPrepayModal(cardId, txId, instIdx, instTotal, billAmt, totalAmt) {
@@ -1931,16 +2298,21 @@ function openItemPrepayModal(cardId, txId, instIdx, instTotal, billAmt, totalAmt
         if (!isItemPrepaid(txId, i)) { remainIndices.push(i); remainSum += (i === 1 ? base + rem : base); }
     }
     const isMulti = instTotal > 1 && remainIndices.length > 1;
+    const todayStr = formatYMD(new Date());
+    const preInfo = getCardPreTransferInfo(card);
+    const preBoxHtml = buildInlineCardPreTransferBoxHtml('itemPrepay', preInfo, todayStr, billAmt);
+
     openCustomModal(`
         <h3 class="title-font text-lg text-orange-800">건별 카드 선결제</h3>
         <p class="text-xs text-gray-600"><b>${escHtml(tx.memo)}</b> (${escHtml(getAssetLabel(card.id))})</p>
         <div class="space-y-3 text-xs pt-1">
-            <div><label class="block font-bold text-gray-600 mb-1">선결제 출금일</label><input type="date" id="modalPrepayDate" value="${formatYMD(new Date())}" class="w-full p-2 border border-gray-300 rounded-xl font-bold"></div>
+            <div><label class="block font-bold text-gray-600 mb-1">선결제 출금일</label><input type="date" id="modalPrepayDate" value="${todayStr}" class="w-full p-2 border border-gray-300 rounded-xl font-bold"></div>
             <div><label class="block font-bold text-gray-600 mb-1">출금 계좌</label><select id="modalPrepayAcc" class="w-full p-2 border border-gray-300 rounded-xl bg-white">${getBankAccountOptionsHtml(card.linkedAccount)}</select></div>
             ${isMulti ? `<div class="bg-orange-50 p-3 rounded-xl border border-orange-200 space-y-2"><div class="font-bold text-orange-900">할부 선결제 범위 선택</div>
-                <label class="flex items-center space-x-2 cursor-pointer"><input type="radio" name="itemPrepayScope" value="one" checked><span>이번 회차(${instIdx}회차)만 (<b>${billAmt.toLocaleString()}원</b>)</span></label>
-                <label class="flex items-center space-x-2 cursor-pointer"><input type="radio" name="itemPrepayScope" value="all"><span>남은 ${remainIndices.length}회차 전체 완납 (<b>${remainSum.toLocaleString()}원</b>)</span></label></div>`
+                <label class="flex items-center space-x-2 cursor-pointer"><input type="radio" name="itemPrepayScope" value="one" checked onchange="syncItemPrepayPreAmount(${billAmt})"><span>이번 회차(${instIdx}회차)만 (<b>${billAmt.toLocaleString()}원</b>)</span></label>
+                <label class="flex items-center space-x-2 cursor-pointer"><input type="radio" name="itemPrepayScope" value="all" onchange="syncItemPrepayPreAmount(${remainSum})"><span>남은 ${remainIndices.length}회차 전체 완납 (<b>${remainSum.toLocaleString()}원</b>)</span></label></div>`
                 : `<div class="bg-gray-50 p-3 rounded-xl font-bold text-gray-800">선결제 금액: ${billAmt.toLocaleString()}원</div>`}
+            ${preBoxHtml}
         </div>
         <div class="flex justify-end gap-2 pt-2">
             <button onclick="openCardDetailModal('${cardId}')" class="px-4 py-2 bg-gray-100 text-gray-700 font-bold rounded-xl text-xs">뒤로</button>
@@ -1951,11 +2323,27 @@ function openItemPrepayModal(cardId, txId, instIdx, instTotal, billAmt, totalAmt
 function confirmItemPrepay(cardId, txId, instIdx, oneAmt, allAmt, remainStr) {
     const card = db.assets.find(a => a.id === cardId), tx = db.transactions.find(t => t.id === txId);
     const scopeEl = document.querySelector('input[name="itemPrepayScope"]:checked'), isAll = scopeEl && scopeEl.value === 'all';
+    const prepayDate = document.getElementById('modalPrepayDate').value;
+    const fromAccount = document.getElementById('modalPrepayAcc').value;
+    const prepayAmt = isAll ? allAmt : oneAmt;
+    const billingYM = formatYM(cfYear, cfMonth);
+
+    const preInfo = getCardPreTransferInfo(card);
+    const usePreChk = document.getElementById('itemPrepayUsePre');
+    if (preInfo && usePreChk && usePreChk.checked) {
+        const preDate = document.getElementById('itemPrepayPreDate')?.value || prepayDate;
+        const preAmt = parseCommaNumber(document.getElementById('itemPrepayPreAmt')?.value) || prepayAmt;
+        if (preAmt <= 0) return alert('사전이체 금액을 1원 이상 입력해 주세요.');
+        if (preInfo.fromId !== fromAccount) {
+            createCardPreTransferTxRecord(card, preInfo.fromId, fromAccount, preDate, preAmt, billingYM, 'card_prepay', `[사전이체] ${getAssetLabel(card.id)} - ${tx.memo}`);
+        }
+    }
+
     db.cardEvents.push({
-        id: 'EV_' + Date.now(), type: 'prepay_item', date: document.getElementById('modalPrepayDate').value,
-        cardId: card.id, cardName: card.name, billingYM: formatYM(cfYear, cfMonth), txId, installmentIndex: instIdx,
+        id: 'EV_' + Date.now(), type: 'prepay_item', date: prepayDate,
+        cardId: card.id, cardName: card.name, billingYM, txId, installmentIndex: instIdx,
         prepaidIndices: isAll ? remainStr.split(',').map(Number) : [instIdx],
-        amount: isAll ? allAmt : oneAmt, fromAccount: document.getElementById('modalPrepayAcc').value,
+        amount: prepayAmt, fromAccount,
         memo: `[선결제] ${getAssetLabel(card.id)} - ${tx.memo}${isAll ? ' (할부 완납)' : ''}`
     });
     closeCustomModal(); saveDb();
@@ -1965,11 +2353,15 @@ function openAmountPrepayModal(cardId) {
     const card = db.assets.find(a => a.id === cardId);
     if (!card) return;
     const bill = computeCardBillForMonth(card, cfYear, cfMonth, false);
+    const todayStr = formatYMD(new Date());
+    const preInfo = getCardPreTransferInfo(card);
+    const preBoxHtml = buildInlineCardPreTransferBoxHtml('amtPrepay', preInfo, todayStr, bill.remainingAmount);
+
     openCustomModal(`
         <h3 class="title-font text-lg text-orange-800">${escHtml(getAssetLabel(card.id))} 금액 선결제</h3>
         <p class="text-xs text-gray-500">${cfYear}년 ${cfMonth}월 남은 청구 예정액: <b>${bill.remainingAmount.toLocaleString()}원</b></p>
         <div class="space-y-3 text-xs pt-1">
-            <div><label class="block font-bold text-gray-600 mb-1">선결제 출금일</label><input type="date" id="amtPrepayDate" value="${formatYMD(new Date())}" class="w-full p-2 border border-gray-300 rounded-xl font-bold"></div>
+            <div><label class="block font-bold text-gray-600 mb-1">선결제 출금일</label><input type="date" id="amtPrepayDate" value="${todayStr}" class="w-full p-2 border border-gray-300 rounded-xl font-bold"></div>
             <div><label class="block font-bold text-gray-600 mb-1">출금 계좌</label><select id="amtPrepayAcc" class="w-full p-2 border border-gray-300 rounded-xl bg-white">${getBankAccountOptionsHtml(card.linkedAccount)}</select></div>
             <div><label class="block font-bold text-gray-600 mb-1">선결제할 금액 (원)</label>
                 <div class="relative">
@@ -1977,6 +2369,7 @@ function openAmountPrepayModal(cardId) {
                     <button type="button" onclick="clearNumericInput('amtPrepayVal')" title="금액 지우기" class="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 text-xs font-bold">×</button>
                 </div>
             </div>
+            ${preBoxHtml}
         </div>
         <div class="flex justify-end gap-2 pt-2">
             <button onclick="openCardDetailModal('${cardId}')" class="px-4 py-2 bg-gray-100 text-gray-700 font-bold rounded-xl text-xs">뒤로</button>
@@ -1987,10 +2380,25 @@ function openAmountPrepayModal(cardId) {
 function confirmAmountPrepay(cardId) {
     const card = db.assets.find(a => a.id === cardId), amount = parseCommaNumber(document.getElementById('amtPrepayVal').value);
     if (amount <= 0) return alert('선결제 금액을 1원 이상 입력해 주세요.');
+    const prepayDate = document.getElementById('amtPrepayDate').value;
+    const fromAccount = document.getElementById('amtPrepayAcc').value;
+    const billingYM = formatYM(cfYear, cfMonth);
+
+    const preInfo = getCardPreTransferInfo(card);
+    const usePreChk = document.getElementById('amtPrepayUsePre');
+    if (preInfo && usePreChk && usePreChk.checked) {
+        const preDate = document.getElementById('amtPrepayPreDate')?.value || prepayDate;
+        const preAmt = parseCommaNumber(document.getElementById('amtPrepayPreAmt')?.value) || amount;
+        if (preAmt <= 0) return alert('사전이체 금액을 1원 이상 입력해 주세요.');
+        if (preInfo.fromId !== fromAccount) {
+            createCardPreTransferTxRecord(card, preInfo.fromId, fromAccount, preDate, preAmt, billingYM, 'card_prepay', `[사전이체] ${getAssetLabel(card.id)} 선결제 (${cfMonth}월분)`);
+        }
+    }
+
     db.cardEvents.push({
-        id: 'EV_' + Date.now(), type: 'prepay_amount', date: document.getElementById('amtPrepayDate').value,
-        cardId: card.id, cardName: card.name, billingYM: formatYM(cfYear, cfMonth), amount,
-        fromAccount: document.getElementById('amtPrepayAcc').value, memo: `[선결제] ${getAssetLabel(card.id)} (${cfMonth}월 청구분)`
+        id: 'EV_' + Date.now(), type: 'prepay_amount', date: prepayDate,
+        cardId: card.id, cardName: card.name, billingYM, amount,
+        fromAccount, memo: `[선결제] ${getAssetLabel(card.id)} (${cfMonth}월 청구분)`
     });
     closeCustomModal(); saveDb();
 }
@@ -1999,6 +2407,20 @@ function openCardSettleModal(cardId) {
     const card = db.assets.find(a => a.id === cardId);
     if (!card) return;
     const bill = computeCardBillForMonth(card, cfYear, cfMonth, false);
+    const preInfo = getCardPreTransferInfo(card);
+    const cardPreTx = findCardBillPreTransferTx(card.id, bill.billingYM);
+
+    let preSectionHtml = '';
+    if (cardPreTx) {
+        preSectionHtml = `
+            <div class="bg-emerald-50/70 p-3 rounded-xl border border-emerald-200 text-xs flex flex-wrap justify-between items-center gap-1.5">
+                <span class="font-bold text-emerald-800">사전이체 완료 (${cardPreTx.date} · ${Number(cardPreTx.amount).toLocaleString()}원)</span>
+                <span class="text-[11px] text-emerald-700">중복 이체 없이 대금 정산만 실행됩니다.</span>
+            </div>`;
+    } else if (preInfo) {
+        preSectionHtml = buildInlineCardPreTransferBoxHtml('settle', preInfo, bill.payDate, bill.remainingAmount);
+    }
+
     openCustomModal(`
         <h3 class="title-font text-lg text-pink-900">${escHtml(getAssetLabel(card.id))} ${cfMonth}월 결제 대금 정산</h3>
         <div class="bg-pink-50/60 p-3 rounded-xl border border-pink-100 text-xs flex justify-between items-center"><span class="text-gray-600">청구 예정 원금</span><span class="font-bold text-base text-pink-800">${bill.remainingAmount.toLocaleString()}원</span></div>
@@ -2014,6 +2436,7 @@ function openCardSettleModal(cardId) {
                 </div>
                 <div id="settleDiffPreview" class="text-[11px] text-gray-500 mt-1">청구 원금과 동일합니다.</div>
             </div>
+            ${preSectionHtml}
             <div class="bg-gray-50 p-3 rounded-xl border border-gray-200 space-y-2">
                 <label class="flex items-center space-x-2 cursor-pointer"><input type="checkbox" id="settleUseRevolving" onchange="document.getElementById('settleRevBox').classList.toggle('hidden', !this.checked); updateSettleDiffPreview(${bill.remainingAmount})"><span class="font-bold text-gray-700">리볼빙(일부결제 이월) 적용</span></label>
                 <div id="settleRevBox" class="hidden"><label class="block text-[11px] text-gray-500 mb-1">이월할 리볼빙 금액 (원)</label>
@@ -2044,7 +2467,20 @@ function confirmCardSettle(cardId, expectedAmt) {
     const fromAccount = document.getElementById('settleAcc').value, actualAmount = parseCommaNumber(document.getElementById('settleActual').value);
     const revolvingAmount = document.getElementById('settleUseRevolving').checked ? parseCommaNumber(document.getElementById('settleRevAmt').value) : 0;
     const diff = (actualAmount + revolvingAmount) - expectedAmt, eventId = 'EV_' + Date.now();
+    const billingYM = formatYM(cfYear, cfMonth);
     let autoTxId = null;
+
+    // 정산 팝업에서 '사전 계좌이동 함께 기록' 체크 시 (기존 선반영 이체가 없을 때만)
+    const preInfo = getCardPreTransferInfo(card);
+    const usePreChk = document.getElementById('settleUsePre');
+    if (preInfo && usePreChk && usePreChk.checked && !findCardBillPreTransferTx(card.id, billingYM)) {
+        const preDate = document.getElementById('settlePreDate')?.value || date;
+        const preAmt = parseCommaNumber(document.getElementById('settlePreAmt')?.value) || actualAmount;
+        if (preAmt <= 0) return alert('사전이체 금액을 1원 이상 입력해 주세요.');
+        if (preInfo.fromId !== fromAccount) {
+            createCardPreTransferTxRecord(card, preInfo.fromId, fromAccount, preDate, preAmt, billingYM, 'card_bill');
+        }
+    }
 
     if (diff !== 0) {
         autoTxId = 'TX_DIFF_' + Date.now();
@@ -2063,7 +2499,7 @@ function confirmCardSettle(cardId, expectedAmt) {
     }
     if (revolvingAmount > 0) card.revolving = (Number(card.revolving) || 0) + revolvingAmount;
     db.cardEvents.push({
-        id: eventId, type: 'settlement', date, cardId: card.id, cardName: card.name, billingYM: formatYM(cfYear, cfMonth),
+        id: eventId, type: 'settlement', date, cardId: card.id, cardName: card.name, billingYM,
         expectedAmount: expectedAmt, actualAmount, revolvingAmount, diffAmount: diff, autoTxId, fromAccount,
         memo: `[카드대금결제] ${getAssetLabel(card.id)} (${cfMonth}월분)`
     });
@@ -2072,7 +2508,12 @@ function confirmCardSettle(cardId, expectedAmt) {
 
 function cancelCardEvent(eventId) {
     const ev = db.cardEvents.find(e => e.id === eventId);
-    if (!ev || !confirm(`'${ev.memo}' 기록을 취소하시겠습니까?`)) return;
+    if (!ev) return;
+    const hasPreTx = (ev.type === 'settlement') && !!findCardBillPreTransferTx(ev.cardId || resolveToAssetId(ev.cardName), ev.billingYM);
+    const msg = hasPreTx
+        ? `'${ev.memo}' 기록을 취소하시겠습니까?\n\n(미리 반영해 둔 사전 계좌이동 내역은 그대로 유지됩니다.)`
+        : `'${ev.memo}' 기록을 취소하시겠습니까?`;
+    if (!confirm(msg)) return;
     if (ev.type === 'settlement') {
         if (ev.revolvingAmount > 0) {
             const card = findAsset(ev.cardId || ev.cardName);
@@ -2511,7 +2952,39 @@ function selectAssetTab(tab) {
             : "asset-tab-btn px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold text-gray-600 whitespace-nowrap";
     });
 }
-function toggleCardFields() { document.getElementById('creditCardOnlyBox').classList.toggle('hidden', document.getElementById('cardType').value !== '신용카드'); }
+function toggleCardFields() {
+    const isCredit = document.getElementById('cardType').value === '신용카드';
+    document.getElementById('creditCardOnlyBox').classList.toggle('hidden', !isCredit);
+    const preWrap = document.getElementById('cardPreTransferWrap');
+    const preChk = document.getElementById('cardUsePreTransfer');
+    if (preWrap) preWrap.classList.toggle('hidden', !isCredit);
+    if (!isCredit) {
+        if (preChk) preChk.checked = false;
+        toggleCardPreTransferFields(false);
+    }
+}
+
+function toggleCardPreTransferFields(checked) {
+    const box = document.getElementById('cardPreTransferBox');
+    if (box) box.classList.toggle('hidden', !checked);
+    updateCardPreTransferPreview();
+}
+
+function updateCardPreTransferPreview() {
+    const hintEl = document.getElementById('cardPreTransferRouteHint');
+    if (!hintEl) return;
+    const fromId = document.getElementById('cardPreTransferFrom')?.value || '';
+    const linkedId = document.getElementById('cardLinkedAccount')?.value || '';
+    if (!fromId || !linkedId) {
+        hintEl.innerHTML = '<span class="text-gray-400">원천 계좌와 연결 출금 계좌를 선택해 주세요.</span>';
+        return;
+    }
+    if (fromId === linkedId) {
+        hintEl.innerHTML = '<span class="text-rose-600 font-bold">원천 계좌와 연결 출금 계좌가 같습니다. 돈을 보낼 다른 통장을 선택해 주세요.</span>';
+        return;
+    }
+    hintEl.innerHTML = `흐름: <b>${escHtml(getAssetLabel(fromId))}</b> → <b>${escHtml(getAssetLabel(linkedId))}</b> → 카드 대금 출금 <span class="text-gray-500">(정산·선결제 팝업 연동)</span>`;
+}
 
 function toggleCardPerfFields() {
     const chk = document.getElementById('cardTrackPerf');
@@ -2576,12 +3049,22 @@ function renderAssets() {
     cardAccSel.innerHTML = cardLinkedOpts;
     if (prevCardAcc && cardLinkedList.some(b => b.id === prevCardAcc)) cardAccSel.value = prevCardAcc;
 
+    const cardPreFromSel = document.getElementById('cardPreTransferFrom');
+    if (cardPreFromSel) {
+        const prevPreFrom = cardPreFromSel.value;
+        const preCandidates = cardLinkedList.filter(b => b.type !== '현금');
+        cardPreFromSel.innerHTML = preCandidates.map(b => `<option value="${escHtml(b.id)}">${escHtml(getAssetOptionText(b))}</option>`).join('') || '<option value="">통장 등록 필요</option>';
+        if (prevPreFrom && preCandidates.some(b => b.id === prevPreFrom)) cardPreFromSel.value = prevPreFrom;
+    }
+
     const debtAccSel = document.getElementById('debtLinkedAccount');
     const prevDebtAcc = debtAccSel.value;
     debtAccSel.innerHTML = debtLinkedOpts;
     if (prevDebtAcc && cardLinkedList.some(b => b.id === prevDebtAcc)) debtAccSel.value = prevDebtAcc;
 
+    toggleCardFields();
     toggleCardPerfFields();
+    updateCardPreTransferPreview();
     toggleDebtSignField();
 
     // 1. 통장·투자·실물 (사용자별 묶음 아코디언)
@@ -2678,7 +3161,7 @@ function renderAssets() {
                                 <tr>
                                     <th class="py-2.5 px-4">구분</th>
                                     <th class="py-2.5 px-4">카드명</th>
-                                    <th class="py-2.5 px-4">출금계좌</th>
+                                    <th class="py-2.5 px-4">출금계좌 / 사전이체</th>
                                     <th class="py-2.5 px-4">결제일</th>
                                     <th class="py-2.5 px-4">청구 이용기간</th>
                                     <th class="py-2.5 px-4 text-right">실적 관리 / 목표</th>
@@ -2688,6 +3171,7 @@ function renderAssets() {
                             <tbody class="divide-y divide-gray-100">
                                 ${g.items.map(c => {
                                     const perfText = (c.type === '신용카드' && c.perfBasis === 'billing') ? '이용기간' : '1일~말일';
+                                    const preInfo = getCardPreTransferInfo(c);
                                     const trackHtml = c.trackPerf !== false
                                         ? `<span class="font-bold text-gray-800">${Number(c.targetSpend || 0).toLocaleString()}원</span> <span class="text-[10px] text-gray-400">(${perfText})</span>`
                                         : `<span class="text-[11px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-500">실적 미관리</span>`;
@@ -2695,7 +3179,10 @@ function renderAssets() {
                                     <tr class="hover:bg-blue-50/30">
                                         <td class="py-2.5 px-4 whitespace-nowrap"><span class="px-2 py-0.5 ${c.type==='신용카드'?'bg-pink-50 text-pink-800':'bg-green-50 text-green-800'} rounded font-bold">${escHtml(c.type)}</span></td>
                                         <td class="py-2.5 px-4 font-bold text-gray-800 whitespace-nowrap">${escHtml(c.name)}</td>
-                                        <td class="py-2.5 px-4 text-gray-600 whitespace-nowrap">${escHtml(getAssetLabel(c.linkedAccount))}</td>
+                                        <td class="py-2.5 px-4 text-gray-600 whitespace-nowrap">
+                                            <div>${escHtml(getAssetLabel(c.linkedAccount))}</div>
+                                            ${preInfo ? `<div class="text-[10px] text-indigo-700 font-bold mt-0.5">사전: ${escHtml(getAssetLabel(preInfo.fromId))} →</div>` : ''}
+                                        </td>
                                         <td class="py-2.5 px-4 font-bold text-blue-900 whitespace-nowrap">${c.type==='신용카드'?`매월 ${c.payDay}일`:'-'}</td>
                                         <td class="py-2.5 px-4 text-gray-700 whitespace-nowrap">${c.type==='신용카드'?`${c.startMonthType} ${c.startDay}일 ~ ${c.endMonthType} ${c.endDay===31?'말일':c.endDay+'일'}`:'사용 즉시 출금'}</td>
                                         <td class="py-2.5 px-4 text-right whitespace-nowrap">${trackHtml}</td>
@@ -2711,6 +3198,7 @@ function renderAssets() {
                     <div class="md:hidden border-t border-blue-100 p-3 space-y-2 bg-blue-50/20">
                         ${g.items.map(c => {
                             const perfText = (c.type === '신용카드' && c.perfBasis === 'billing') ? '이용기간 기준' : '1일~말일';
+                            const preInfo = getCardPreTransferInfo(c);
                             const periodTxt = c.type === '신용카드'
                                 ? `${c.startMonthType} ${c.startDay}일 ~ ${c.endMonthType} ${c.endDay === 31 ? '말일' : c.endDay + '일'}`
                                 : '사용 즉시 출금';
@@ -2728,6 +3216,7 @@ function renderAssets() {
                                 </div>
                                 <div class="text-[11px] text-gray-500 space-y-0.5">
                                     <div>출금: <b class="text-gray-700">${escHtml(getAssetLabel(c.linkedAccount))}</b> · ${periodTxt}</div>
+                                    ${preInfo ? `<div class="text-indigo-700 font-bold">사전이체: ${escHtml(getAssetLabel(preInfo.fromId))} → ${escHtml(getAssetLabel(preInfo.targetId))}</div>` : ''}
                                     <div>${trackLine}</div>
                                 </div>
                                 <div class="flex justify-end gap-1.5 pt-1 border-t border-gray-100">
@@ -2879,12 +3368,25 @@ function resetBankForm() {
 function saveCardAsset() {
     const editId = document.getElementById('editCardId').value, name = document.getElementById('cardName').value.trim();
     const owner = document.getElementById('cardOwner')?.value || db.users[0];
+    const cardType = document.getElementById('cardType').value;
+    const linkedAccount = document.getElementById('cardLinkedAccount').value;
     const trackPerf = document.getElementById('cardTrackPerf')?.checked ?? true;
     const perfBasis = document.getElementById('cardPerfBasis')?.value || 'calendar';
     if (!name) return alert('카드 이름을 입력해 주세요.');
+
+    const usePreTransfer = (cardType === '신용카드') && !!document.getElementById('cardUsePreTransfer')?.checked;
+    let preTransferFrom = '';
+    if (usePreTransfer) {
+        preTransferFrom = document.getElementById('cardPreTransferFrom')?.value || '';
+        if (!preTransferFrom) return alert('사전이체 원천 계좌를 선택해 주세요.');
+        if (preTransferFrom === linkedAccount) return alert('사전이체 원천 계좌와 연결 출금 계좌는 서로 다르게 선택해 주세요.');
+    }
+
     const payload = {
-        id: editId || ('C_' + Date.now()), group: 'card', owner, type: document.getElementById('cardType').value, name,
-        linkedAccount: document.getElementById('cardLinkedAccount').value,
+        id: editId || ('C_' + Date.now()), group: 'card', owner, type: cardType, name,
+        linkedAccount,
+        usePreTransfer,
+        preTransferFrom,
         trackPerf,
         targetSpend: parseCommaNumber(document.getElementById('cardTargetSpend').value),
         perfBasis,
@@ -2912,6 +3414,14 @@ function startEditCard(id) {
     document.getElementById('cardStartMonthType').value = c.startMonthType || '전월'; document.getElementById('cardStartDay').value = c.startDay || 1;
     document.getElementById('cardEndMonthType').value = c.endMonthType || '당월'; document.getElementById('cardEndDay').value = c.endDay || 31;
     document.getElementById('cardRevolving').value = formatNumberToInput(c.revolving, true);
+
+    const preChk = document.getElementById('cardUsePreTransfer');
+    const preFromSel = document.getElementById('cardPreTransferFrom');
+    const hasPre = (c.type === '신용카드') && !!c.usePreTransfer;
+    if (preChk) preChk.checked = hasPre;
+    if (preFromSel && c.preTransferFrom) preFromSel.value = resolveToAssetId(c.preTransferFrom);
+    toggleCardPreTransferFields(hasPre);
+
     document.getElementById('cardFormTitle').textContent = `[${c.owner || ''}] ${c.name} 수정 중`; document.getElementById('cardSubmitBtn').textContent = '카드 수정 저장'; document.getElementById('cardCancelBtn').classList.remove('hidden');
     openCollapsibleSection('cardFormBody', 'cardFormToggleBtn', '접기 ▲', 'cardFormCard');
 }
@@ -2920,6 +3430,8 @@ function resetCardForm() {
     if (document.getElementById('cardTrackPerf')) document.getElementById('cardTrackPerf').checked = true;
     toggleCardPerfFields();
     if (document.getElementById('cardPerfBasis')) document.getElementById('cardPerfBasis').value = 'calendar';
+    if (document.getElementById('cardUsePreTransfer')) document.getElementById('cardUsePreTransfer').checked = false;
+    toggleCardPreTransferFields(false);
     document.getElementById('cardRevolving').value = '0';
     document.getElementById('cardFormTitle').textContent = '신용 · 체크카드 신규 등록'; document.getElementById('cardSubmitBtn').textContent = '카드 설정 저장하기'; document.getElementById('cardCancelBtn').classList.add('hidden');
 }

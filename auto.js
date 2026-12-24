@@ -677,7 +677,7 @@ function renderAtMonthlyExecutionList(dueItems, instFollowups, ym) {
     }
 
     // ---------------------------------------------------------
-    // 1) 미반영 목록 (방식 2: 간결한 카드 + 미니팝업 사전이체 + 완료 시 이체일·이체금액 표시)
+    // 1) 미반영 목록 (이체일·이체금액을 [이체 취소] 왼쪽 우측 정렬해 출금일·금액과 대조)
     // ---------------------------------------------------------
     let pendingHtml = '';
     const indeterminateUserChkIds = [];
@@ -725,12 +725,14 @@ function renderAtMonthlyExecutionList(dueItems, instFollowups, ym) {
                                 <div class="w-full pt-2 mt-1 border-t border-emerald-100 flex flex-wrap justify-between items-center gap-2 text-[11px] bg-emerald-50/60 px-2.5 py-1.5 rounded-xl">
                                     <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
                                         <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px] shrink-0">사전이체 완료</span>
+                                        <span class="text-gray-600 truncate">${escHtml(getAssetLabel(preTx.method))} → ${escHtml(getAssetLabel(preTx.targetAsset))}</span>
+                                    </div>
+                                    <div class="flex flex-wrap items-center gap-2 ml-auto shrink-0">
                                         <span class="font-bold text-emerald-900 whitespace-nowrap">이체일 ${preTx.date}</span>
                                         <span class="text-emerald-300">|</span>
                                         <span class="font-bold text-emerald-900 whitespace-nowrap">이체금액 ${Number(preTx.amount).toLocaleString()}원</span>
-                                        <span class="text-gray-500 truncate">(${escHtml(getAssetLabel(preTx.method))} → ${escHtml(getAssetLabel(preTx.targetAsset))})</span>
+                                        <button type="button" onclick="cancelPreTransferOnly('${preTx.id}')" class="px-2 py-1 bg-white hover:bg-red-50 border border-red-200 text-red-600 rounded-lg text-[10px] font-bold whitespace-nowrap shrink-0">이체 취소</button>
                                     </div>
-                                    <button type="button" onclick="cancelPreTransferOnly('${preTx.id}')" class="px-2 py-1 bg-white hover:bg-red-50 border border-red-200 text-red-600 rounded-lg text-[10px] font-bold whitespace-nowrap ml-auto shrink-0">이체 취소</button>
                                 </div>`;
                         } else if (preInfo) {
                             const preDayTxt = preInfo.day === 31 ? '말일' : `${preInfo.day}일`;
@@ -970,7 +972,7 @@ function createPreTransferTxRecord(at, preInfo, preTransferDate, amount, ym, lin
     return txId;
 }
 
-// 방식 2: 사전이체 미니 팝업 (이체일·이체금액 별도 입력 + 천원/만원 올림 빠른 버튼)
+// 사전이체 미니 팝업 (이체일·이체금액 별도 입력 + 천원/만원 올림 빠른 버튼)
 function openPreTransferModal(atId) {
     const at = db.autoTransfers.find(a => a.id === atId);
     if (!at) return;
