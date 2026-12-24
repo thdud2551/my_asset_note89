@@ -452,7 +452,7 @@
         <div class="flex flex-wrap justify-between items-center gap-2 border-b border-orange-200 pb-3">
           <div>
             <h3 class="title-font text-lg text-orange-900">이번 달 정기 지출·이체 반영</h3>
-            <p class="text-xs text-gray-500">날짜와 금액(신용카드는 할부 포함)을 확인·수정한 뒤 <b>[반영]</b>을 누르면 가계부에 즉시 기록됩니다.</p>
+            <p class="text-xs text-gray-500">사전이체를 먼저 실행하거나, 출금일에 <b>[반영]</b>을 눌러 가계부에 즉시 기록할 수 있습니다.</p>
           </div>
           <div id="atSelectAllWrap" class="hidden flex items-center gap-3">
             <label class="flex items-center space-x-1.5 text-xs font-bold text-gray-700 cursor-pointer">
@@ -461,6 +461,11 @@
             </label>
             <button onclick="applySelectedAutoTransfers()" class="px-3.5 py-1.5 btn-orange rounded-xl text-xs shadow-sm whitespace-nowrap">선택 일괄 반영</button>
           </div>
+        </div>
+        <!-- 미반영 · 반영완료 통합 검색창 -->
+        <div class="flex items-center gap-2">
+          <input type="text" id="atExecSearchInput" oninput="renderAtMonthlyExecutionListFromState()" placeholder="미반영·반영완료 통합 검색 (항목명, 비고, 분류, 계좌)..." class="flex-1 min-w-0 p-2 px-3 bg-white border border-orange-200 rounded-xl text-xs focus:outline-none focus:border-orange-400">
+          <button type="button" id="atExecSearchClearBtn" onclick="clearAtExecSearch()" class="hidden px-2.5 py-2 bg-white hover:bg-orange-50 border border-orange-200 text-orange-800 rounded-xl text-xs font-bold whitespace-nowrap shrink-0">초기화</button>
         </div>
         <div id="atExecutionList" class="space-y-2.5"></div>
       </div>

@@ -829,6 +829,8 @@ function goHomeAndResetUI() {
         atSelectedPendingIds.clear();
     }
     if (typeof atExecDrafts !== 'undefined') atExecDrafts = {};
+    const atExecSearchEl = document.getElementById('atExecSearchInput');
+    if (atExecSearchEl) atExecSearchEl.value = '';
     const atMasterSearchEl = document.getElementById('atMasterSearchInput');
     if (atMasterSearchEl) atMasterSearchEl.value = '';
     if (typeof resetAtForm === 'function') resetAtForm();
@@ -892,6 +894,7 @@ function goHomeAndResetUI() {
     renderAll();
     window.scrollTo({ top: 0, behavior: 'smooth' });
 }
+
 function renderAll() {
     applyTheme(db.config.theme);
     document.title = db.config.appTitle;
@@ -1184,14 +1187,17 @@ function deleteTx(id) {
     if (!t) return;
     const months = Number(t.installmentMonths) || 1;
 
-    // 1. 정기 지출과 연결된 사전 계좌이동 내역 단독 삭제 시 안내
+    // 1. 정기 지출과 연결된 사전 계좌이동 내역 단독 삭제 시 안내 (방식 A 선반영 상태 포함)
     if (t.isPreTransfer) {
         const linkedMain = db.transactions.find(x =>
             (t.linkedAutoMainTxId && x.id === t.linkedAutoMainTxId) ||
-            x.linkedPreTransferTxId === t.id
+            x.linkedPreTransferTxId === t.id ||
+            (t.preTransferAutoId && t.preTransferYM && !x.isPreTransfer && x.autoTransferId === t.preTransferAutoId && x.autoTransferYM === t.preTransferYM)
         );
         const targetLabel = t.preTransferForName || (linkedMain ? linkedMain.memo : '정기 지출');
-        const msg = `'${t.memo}' (${Number(t.amount).toLocaleString()}원)은(는) 정기 지출(${targetLabel})과 연결된 사전 계좌이동 내역입니다.\n\n이 이체 내역만 삭제하시겠습니까?\n(본 정기 지출 내역은 그대로 유지됩니다.)`;
+        const msg = linkedMain
+            ? `'${t.memo}' (${Number(t.amount).toLocaleString()}원)은(는) 정기 지출(${targetLabel})과 연결된 사전 계좌이동 내역입니다.\n\n이 이체 내역만 삭제하시겠습니까?\n(본 정기 지출 내역은 그대로 유지됩니다.)`
+            : `'${t.memo}' (${t.date} · ${Number(t.amount).toLocaleString()}원)은(는) [정기 지출]에서 미리 반영된 사전 계좌이동 내역입니다.\n\n삭제하면 [정기 지출]의 '사전이체 완료' 상태도 취소됩니다.\n삭제하시겠습니까?`;
         if (confirm(msg)) {
             db.transactions = db.transactions.filter(x => x.id !== id);
             if (linkedMain) linkedMain.linkedPreTransferTxId = '';
@@ -1201,11 +1207,12 @@ function deleteTx(id) {
         return;
     }
 
-    // 2. [정기 지출]에서 반영된 본 내역 삭제 시: 미반영 복귀 + 사전 계좌이동 동시 삭제 안내
+    // 2. [정기 지출]에서 반영된 본 내역 삭제 시: 미반영 복귀 + 연결된 사전 계좌이동 동시 삭제 안내
     if (t.fromAutoTransfer || t.autoTransferId) {
         const preTx = db.transactions.find(x =>
             (t.linkedPreTransferTxId && x.id === t.linkedPreTransferTxId) ||
-            x.linkedAutoMainTxId === t.id
+            x.linkedAutoMainTxId === t.id ||
+            (x.isPreTransfer && t.autoTransferId && t.autoTransferYM && x.preTransferAutoId === t.autoTransferId && x.preTransferYM === t.autoTransferYM)
         );
         let msg = months > 1
             ? `'${t.memo}' (${months}개월 할부 · 총 ${Number(t.amount).toLocaleString()}원)은(는) [정기 지출]에서 반영된 항목입니다.\n\n삭제하면 모든 할부 회차가 지워지고 [정기 지출]의 미반영 목록으로 돌아갑니다.`
