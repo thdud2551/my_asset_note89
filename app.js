@@ -794,7 +794,7 @@ function goHomeAndResetUI() {
     if (userMenu) userMenu.classList.add('hidden');
     selectedGlobalUsers = null;
 
-    // 2. [가계부] 오늘 날짜 · 달력 뷰 · 검색/필터 초기화 · 사전이체 접힘 · 입력창 비우기
+    // 2. [가계부] 오늘 날짜 · 달력 뷰 · 검색/필터 초기화 · 계좌이동·사전이체 접힘 · 입력창 비우기
     viewYear = nowY;
     viewMonth = nowM;
     selectedDateStr = nowStr;
@@ -923,8 +923,19 @@ function renderAll() {
 }
 
 // =========================================================
-// [1. 가계부] 로직 (할부 월분할 · 사전이체 접이식 묶음 · 달력 보라색 숫자 사전이체 제외)
+// [1. 가계부] 로직 (할부 월분할 · 계좌이동·사전이체 접이식 묶음 · 고정비 포함 계좌이동 일반 노출)
 // =========================================================
+// [계좌이동·사전이체] 접이식 묶음 및 달력 보라색 숫자 제외 대상 판별
+// (사전이체 전체 + 고정비 포함 미체크된 이체형 '계좌이동')
+function isCollapsibleTransferTx(t) {
+    if (!t) return false;
+    if (t.isPreTransfer) return true;
+    if (getTypeBehavior(t.type) === 'transfer' && t.catMain === '계좌이동' && !isTxIncludedInExpense(t)) {
+        return true;
+    }
+    return false;
+}
+
 function getExpandedTxEntriesForRange(startStr, endStr) {
     const entries = [];
     (db.transactions || []).forEach(t => {
@@ -1363,7 +1374,7 @@ function renderCalendarView(period, periodEntries) {
         const amt = Number(t.displayAmount) || 0, b = getTypeBehavior(t.type);
         if (b === 'income') dayMap[dKey].in += amt;
         else if (b === 'expense') dayMap[dKey].out += amt;
-        else if (!t.isPreTransfer) dayMap[dKey].tr += amt; // 달력 칸 보라색 숫자에서 사전이체 제외
+        else if (!isCollapsibleTransferTx(t)) dayMap[dKey].tr += amt; // 달력 보라색 숫자에서 계좌이동·사전이체 제외 (고정비 포함 건은 유지)
     });
 
     const grid = document.getElementById('calendarGrid');
@@ -1434,7 +1445,7 @@ function buildSelectedDayTxCardHtml(t) {
     const instSub = t.isInstallmentSlice
         ? ` · 총 ${t.totalAmount.toLocaleString()}원${t.instIndex > 1 ? ` (원결제 ${t.originalDate})` : ''}`
         : '';
-    const borderCls = t.isPreTransfer ? 'border-blue-100' : 'border-amber-100';
+    const borderCls = isCollapsibleTransferTx(t) ? 'border-blue-100' : 'border-amber-100';
 
     return `
         <div class="bg-white p-3 rounded-xl border ${borderCls} flex flex-wrap justify-between items-center gap-2 text-xs">
@@ -1458,15 +1469,15 @@ function renderSelectedDayPanel(dayDues = []) {
     document.getElementById('selectedDayTitle').textContent = `${selectedDateStr} 상세 내역`;
     document.getElementById('selectedDayBadges').innerHTML = renderSpecialBadgesHtml(selectedDateStr);
     const dayEntries = getExpandedTxEntriesForRange(selectedDateStr, selectedDateStr);
-    const normalEntries = dayEntries.filter(t => !t.isPreTransfer);
-    const preEntries = dayEntries.filter(t => !!t.isPreTransfer);
+    const normalEntries = dayEntries.filter(t => !isCollapsibleTransferTx(t));
+    const preEntries = dayEntries.filter(t => isCollapsibleTransferTx(t));
     const [sy, sm] = selectedDateStr.split('-').map(Number);
 
     const countParts = [];
     if (normalEntries.length > 0 || (preEntries.length === 0 && dayDues.length === 0)) {
         countParts.push(`내역 ${normalEntries.length}건`);
     }
-    if (preEntries.length > 0) countParts.push(`사전이체 ${preEntries.length}건`);
+    if (preEntries.length > 0) countParts.push(`계좌이동·사전이체 ${preEntries.length}건`);
     if (dayDues.length > 0) countParts.push(`납부예정 ${dayDues.length}건`);
     document.getElementById('selectedDayCount').textContent = countParts.join(' · ');
 
@@ -1486,7 +1497,7 @@ function renderSelectedDayPanel(dayDues = []) {
             <div class="bg-blue-50/60 rounded-xl border border-blue-200 overflow-hidden">
                 <div onclick="toggleTxDayPreTransfer()" class="px-3 py-2 flex justify-between items-center gap-2 cursor-pointer hover:bg-blue-50 select-none text-xs">
                     <div class="flex items-center gap-1.5 min-w-0">
-                        <span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px] shrink-0">사전이체</span>
+                        <span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px] shrink-0">계좌이동·사전이체</span>
                         <span class="font-bold text-blue-900 whitespace-nowrap">${preEntries.length}건</span>
                         <span class="text-[11px] text-blue-700 font-bold truncate">· 합계 ${preSum.toLocaleString()}원</span>
                     </div>
@@ -1569,7 +1580,7 @@ function buildTxListMobileCardHtml(t) {
     const instHint = t.isInstallmentSlice
         ? `<div class="text-[10px] text-gray-400">총 ${t.totalAmount.toLocaleString()}원${t.instIndex > 1 ? ` · 원결제 ${t.originalDate.slice(2).replace(/-/g, '.')}` : ''}</div>`
         : '';
-    const borderCls = t.isPreTransfer ? 'border-blue-100' : 'border-gray-200';
+    const borderCls = isCollapsibleTransferTx(t) ? 'border-blue-100' : 'border-gray-200';
 
     return `
         <div class="bg-white p-3 rounded-2xl border ${borderCls} space-y-1.5 text-xs">
@@ -1606,8 +1617,8 @@ function renderListView(passedEntries) {
     }
     entries.sort((a, b) => b.displayDate.localeCompare(a.displayDate) || compareKorean(a.memo, b.memo));
 
-    const normalEntries = entries.filter(t => !t.isPreTransfer);
-    const preEntries = entries.filter(t => !!t.isPreTransfer);
+    const normalEntries = entries.filter(t => !isCollapsibleTransferTx(t));
+    const preEntries = entries.filter(t => isCollapsibleTransferTx(t));
     const preSum = preEntries.reduce((s, t) => s + (Number(t.displayAmount) || 0), 0);
     const isPreOpen = !!keyword || txListPreTransferOpen;
 
@@ -1620,7 +1631,7 @@ function renderListView(passedEntries) {
         return;
     }
 
-    // 1. PC 5열 압축 표 렌더링 (일반 내역 + 하단 접이식 사전이체 묶음)
+    // 1. PC 5열 압축 표 렌더링 (일반 내역 + 하단 접이식 계좌이동·사전이체 묶음)
     if (tbody) {
         let rowsHtml = normalEntries.map(t => buildTxListTableRowHtml(t, false)).join('');
         if (preEntries.length > 0) {
@@ -1629,7 +1640,7 @@ function renderListView(passedEntries) {
                     <td colspan="5" class="py-2.5 px-3">
                         <div class="flex justify-between items-center gap-2 text-xs">
                             <div class="flex items-center gap-1.5 flex-wrap">
-                                <span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px]">사전이체 내역</span>
+                                <span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px]">계좌이동·사전이체</span>
                                 <span class="font-bold text-blue-900">${preEntries.length}건</span>
                                 <span class="text-[11px] text-blue-700 font-bold">· 합계 ${preSum.toLocaleString()}원</span>
                                 ${keyword ? '<span class="text-[10px] text-blue-600">(검색 자동 펼침)</span>' : ''}
@@ -1645,7 +1656,7 @@ function renderListView(passedEntries) {
         tbody.innerHTML = rowsHtml;
     }
 
-    // 2. 모바일 카드형 리스트 렌더링 (일반 내역 + 하단 접이식 사전이체 묶음)
+    // 2. 모바일 카드형 리스트 렌더링 (일반 내역 + 하단 접이식 계좌이동·사전이체 묶음)
     if (cardList) {
         let cardsHtml = normalEntries.map(buildTxListMobileCardHtml).join('');
         if (preEntries.length > 0) {
@@ -1653,7 +1664,7 @@ function renderListView(passedEntries) {
                 <div class="bg-blue-50/60 rounded-2xl border border-blue-200 overflow-hidden">
                     <div onclick="toggleTxListPreTransfer()" class="px-3.5 py-2.5 flex justify-between items-center gap-2 ${keyword ? '' : 'cursor-pointer hover:bg-blue-50'} select-none text-xs">
                         <div class="flex items-center gap-1.5 min-w-0">
-                            <span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px] shrink-0">사전이체 내역</span>
+                            <span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px] shrink-0">계좌이동·사전이체</span>
                             <span class="font-bold text-blue-900 whitespace-nowrap">${preEntries.length}건</span>
                             <span class="text-[11px] text-blue-700 font-bold truncate">· 합계 ${preSum.toLocaleString()}원</span>
                         </div>
