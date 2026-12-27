@@ -1,5 +1,5 @@
 // =========================================================
-// [3. 정기 지출] 전용 모듈 (사전이체 미니팝업 · 올림이체 · 미반영/반영완료 통합검색 · 비고 · 할부 월분할)
+// [3. 정기 지출] 전용 모듈 (사전이체 미니팝업 · 이체완료 X/Y건 배지 · 올림이체 · 통합검색 · 비고 · 할부 월분할)
 // =========================================================
 let atYear = todayObj.getFullYear();
 let atMonth = todayObj.getMonth() + 1;
@@ -677,7 +677,7 @@ function renderAtMonthlyExecutionList(dueItems, instFollowups, ym) {
     }
 
     // ---------------------------------------------------------
-    // 1) 미반영 목록 (이체일·이체금액을 [이체 취소] 왼쪽 우측 정렬해 출금일·금액과 대조)
+    // 1) 미반영 목록 (사전이체 완료 비율 X건/Y건 · 미입력 배지 제거 · 이체일/금액 우측 정렬)
     // ---------------------------------------------------------
     let pendingHtml = '';
     const indeterminateUserChkIds = [];
@@ -696,9 +696,11 @@ function renderAtMonthlyExecutionList(dueItems, instFollowups, ym) {
             const isOpen = !!execKeyword || !!atPendingExpandedUsers[g.owner];
             const escOwner = g.owner.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
             const groupSum = g.items.reduce((s, x) => s + x.displayAmount, 0);
-            const blankCount = g.items.filter(x => x.totalAmount <= 0).length;
             const specificCount = g.items.filter(x => x.at.cycleType === 'specific').length;
+            const preTargetCount = g.items.filter(x => !!getPreTransferInfoForAt(x.at) || !!x.preTx).length;
             const preDoneCount = g.items.filter(x => !!x.preTx).length;
+            const preAllDone = preTargetCount > 0 && preDoneCount >= preTargetCount;
+            const preBadgeCls = preAllDone ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800';
             const selCount = g.items.filter(x => atSelectedPendingIds.has(x.at.id)).length;
             const allGroupSel = g.items.length > 0 && selCount === g.items.length;
             const chkId = `atPendingUserChk_${gIdx}`;
@@ -783,8 +785,7 @@ function renderAtMonthlyExecutionList(dueItems, instFollowups, ym) {
                             ${getOwnerBadgeHtml(g.owner)}
                             <span class="font-bold text-sm text-orange-900 truncate">${escHtml(g.owner)}</span>
                             <span class="text-[11px] px-2 py-0.5 rounded-full bg-orange-50 text-orange-800 font-bold shrink-0 whitespace-nowrap">${g.items.length}건</span>
-                            ${preDoneCount > 0 ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold shrink-0 whitespace-nowrap">이체완료 ${preDoneCount}건</span>` : ''}
-                            ${blankCount > 0 ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold shrink-0 whitespace-nowrap">미입력 ${blankCount}건</span>` : ''}
+                            ${preTargetCount > 0 ? `<span class="text-[10px] px-1.5 py-0.5 rounded ${preBadgeCls} font-bold shrink-0 whitespace-nowrap">이체완료 ${preDoneCount}건/${preTargetCount}건</span>` : ''}
                             ${specificCount > 0 ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 font-bold shrink-0 whitespace-nowrap">특정월 ${specificCount}건</span>` : ''}
                             ${selCount > 0 ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-orange-500 text-white font-bold shrink-0 whitespace-nowrap">${selCount}건 선택</span>` : ''}
                         </div>
