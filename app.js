@@ -818,6 +818,7 @@ let selectedCatType = db.txTypes[0] ? db.txTypes[0].name : '지출';
 let selectedMainCat = '';
 let settingsAssetExpanded = {};
 let settingsAssetFilter = 'active'; // 'active' | 'closed' | 'all'
+let activeSettingsAssetTab = 'bank'; // 'bank' | 'card' | 'debt'
 let pendingRestoreConfirmFn = null;
 
 function saveDb() {
@@ -3738,13 +3739,34 @@ function deleteSubCategory(idx) {
     if (confirm(`'${subs[idx]}' 소분류를 삭제하시겠습니까?`)) { subs.splice(idx, 1); saveDb(); }
 }
 
+function updateSettingsAssetFilterButtons() {
+    const tabAssets = (db.assets || []).filter(a => a.group === activeSettingsAssetTab);
+    const activeCnt = tabAssets.filter(a => !a.closed).length;
+    const closedCnt = tabAssets.filter(a => !!a.closed).length;
+    const filterLabelMap = {
+        active: `사용 중 (${activeCnt})`,
+        closed: `해지(보관) (${closedCnt})`,
+        all: `전체 (${tabAssets.length})`
+    };
+    ['active', 'closed', 'all'].forEach(f => {
+        const btn = document.getElementById('settingsAssetFilter-' + f);
+        if (!btn) return;
+        btn.textContent = filterLabelMap[f];
+        btn.className = (f === settingsAssetFilter)
+            ? 'px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-100 text-blue-900 shadow-sm whitespace-nowrap'
+            : 'px-2.5 py-1 rounded-lg text-xs font-bold text-gray-500 whitespace-nowrap';
+    });
+}
+
 function selectAssetTab(tab) {
+    activeSettingsAssetTab = tab;
     ['bank', 'card', 'debt'].forEach(t => {
         document.getElementById('assetSection-' + t).classList.toggle('hidden', t !== tab);
         document.getElementById('assetTab-' + t).className = (t === tab)
             ? "asset-tab-btn px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-500 text-white whitespace-nowrap"
             : "asset-tab-btn px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold text-gray-600 whitespace-nowrap";
     });
+    updateSettingsAssetFilterButtons();
 }
 function toggleCardFields() {
     const isCredit = document.getElementById('cardType').value === '신용카드';
@@ -3874,21 +3896,7 @@ function renderAssets() {
     });
 
     const allAssets = db.assets || [];
-    const activeCnt = allAssets.filter(a => !a.closed).length;
-    const closedCnt = allAssets.filter(a => !!a.closed).length;
-    const filterLabelMap = {
-        active: `사용 중 (${activeCnt})`,
-        closed: `해지(보관) (${closedCnt})`,
-        all: `전체 (${allAssets.length})`
-    };
-    ['active', 'closed', 'all'].forEach(f => {
-        const btn = document.getElementById('settingsAssetFilter-' + f);
-        if (!btn) return;
-        btn.textContent = filterLabelMap[f];
-        btn.className = (f === settingsAssetFilter)
-            ? 'px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-100 text-blue-900 shadow-sm whitespace-nowrap'
-            : 'px-2.5 py-1 rounded-lg text-xs font-bold text-gray-500 whitespace-nowrap';
-    });
+    updateSettingsAssetFilterButtons();
 
     const matchAssetFilter = (a) => {
         if (settingsAssetFilter === 'active') return !a.closed;
