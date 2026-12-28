@@ -221,6 +221,7 @@ body {
    소프트 다크 테마 세부 보정 (반영완료 · 반투명 박스 가독성 포함)
    ========================================= */
 [data-theme="dark"] .bg-white,
+[data-theme="dark"] .bg-white\/70,
 [data-theme="dark"] .bg-white\/80 {
     background-color: #22262E !important;
     color: #E5E7EB;
@@ -255,7 +256,8 @@ body {
 [data-theme="dark"] .bg-purple-50, [data-theme="dark"] .bg-purple-50\/50, [data-theme="dark"] .bg-purple-50\/60, [data-theme="dark"] .bg-purple-50\/70,
 [data-theme="dark"] .bg-orange-50, [data-theme="dark"] .bg-orange-50\/70,
 [data-theme="dark"] .bg-green-50, [data-theme="dark"] .bg-green-50\/50, [data-theme="dark"] .bg-green-50\/70,
-[data-theme="dark"] .bg-rose-50, [data-theme="dark"] .bg-rose-50\/70,
+[data-theme="dark"] .bg-emerald-50, [data-theme="dark"] .bg-emerald-50\/60, [data-theme="dark"] .bg-emerald-50\/70,
+[data-theme="dark"] .bg-rose-50, [data-theme="dark"] .bg-rose-50\/60, [data-theme="dark"] .bg-rose-50\/70,
 [data-theme="dark"] .bg-red-50 {
     background-color: #282E3A !important;
 }
@@ -268,7 +270,8 @@ body {
 [data-theme="dark"] .text-gray-800, [data-theme="dark"] .text-gray-900,
 [data-theme="dark"] .text-amber-900, [data-theme="dark"] .text-pink-900,
 [data-theme="dark"] .text-blue-900, [data-theme="dark"] .text-orange-900,
-[data-theme="dark"] .text-purple-900 { color: #F3F4F6 !important; }
+[data-theme="dark"] .text-purple-900,
+[data-theme="dark"] .text-emerald-900, [data-theme="dark"] .text-rose-900 { color: #F3F4F6 !important; }
 [data-theme="dark"] .text-gray-700, [data-theme="dark"] .text-gray-600 { color: #D1D5DB !important; }
 [data-theme="dark"] .text-gray-500, [data-theme="dark"] .text-gray-400 { color: #A6AEBC !important; }
 
@@ -279,7 +282,8 @@ body {
 [data-theme="dark"] .border-purple-100, [data-theme="dark"] .border-purple-200,
 [data-theme="dark"] .border-orange-100, [data-theme="dark"] .border-orange-200, [data-theme="dark"] .border-orange-200\/70,
 [data-theme="dark"] .border-green-100, [data-theme="dark"] .border-green-200,
-[data-theme="dark"] .border-rose-200, [data-theme="dark"] .border-red-200 {
+[data-theme="dark"] .border-emerald-100, [data-theme="dark"] .border-emerald-200,
+[data-theme="dark"] .border-rose-100, [data-theme="dark"] .border-rose-200, [data-theme="dark"] .border-red-200 {
     border-color: #3B4354 !important;
 }
 
@@ -290,9 +294,10 @@ body {
 }
 
 [data-theme="dark"] .text-blue-600, [data-theme="dark"] .text-blue-700, [data-theme="dark"] .text-blue-800 { color: #8AC0FF !important; }
-[data-theme="dark"] .text-rose-500, [data-theme="dark"] .text-rose-600, [data-theme="dark"] .text-red-600 { color: #FF8A99 !important; }
+[data-theme="dark"] .text-rose-500, [data-theme="dark"] .text-rose-600, [data-theme="dark"] .text-rose-700, [data-theme="dark"] .text-red-600 { color: #FF8A99 !important; }
 [data-theme="dark"] .text-purple-600, [data-theme="dark"] .text-purple-700, [data-theme="dark"] .text-purple-800 { color: #C9A6FF !important; }
-[data-theme="dark"] .text-green-600, [data-theme="dark"] .text-green-700, [data-theme="dark"] .text-green-800 { color: #86EFAC !important; }
+[data-theme="dark"] .text-green-600, [data-theme="dark"] .text-green-700, [data-theme="dark"] .text-green-800,
+[data-theme="dark"] .text-emerald-600, [data-theme="dark"] .text-emerald-700, [data-theme="dark"] .text-emerald-800 { color: #86EFAC !important; }
 [data-theme="dark"] .text-orange-600, [data-theme="dark"] .text-orange-700, [data-theme="dark"] .text-orange-800 { color: #FDBA74 !important; }
 [data-theme="dark"] .text-pink-700, [data-theme="dark"] .text-pink-800 { color: #F9A8D4 !important; }
 [data-theme="dark"] .text-amber-700, [data-theme="dark"] .text-amber-800 { color: #FCD34D !important; }
@@ -344,7 +349,8 @@ body {
     color: #15803D !important;
     border-color: #BBF7D0 !important;
 }
-[data-theme="dark"] span.bg-emerald-50 {
+[data-theme="dark"] span.bg-emerald-50,
+[data-theme="dark"] span.bg-emerald-100 {
     background-color: #ECFDF5 !important;
     color: #047857 !important;
     border-color: #A7F3D0 !important;

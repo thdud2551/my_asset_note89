@@ -807,8 +807,17 @@ function selectThemeOption(themeName) {
 let activeMainTab = 'tab1';
 let viewYear = todayObj.getFullYear(), viewMonth = todayObj.getMonth() + 1;
 let selectedDateStr = formatYMD(todayObj), txViewMode = 'calendar';
-let txDayAutoTransferOpen = true;
+function isDesktopViewport() {
+    return typeof window === 'undefined' ? true : window.innerWidth >= 768;
+}
+let txDayNormalOpen = true;
+let txDayAutoTransferOpen = isDesktopViewport();
 let txDayPreTransferOpen = false;
+function resetTxDayGroupStates() {
+    txDayNormalOpen = true;
+    txDayAutoTransferOpen = isDesktopViewport();
+    txDayPreTransferOpen = false;
+}
 let txListPreTransferOpen = false;
 let cfYear = todayObj.getFullYear(), cfMonth = todayObj.getMonth() + 1;
 let cfSelectedDate = formatYMD(todayObj), cfAccountFilter = '전체', cfViewMode = 'calendar';
@@ -933,8 +942,7 @@ function goHomeAndResetUI() {
     viewYear = nowY;
     viewMonth = nowM;
     selectedDateStr = nowStr;
-    txDayAutoTransferOpen = true;
-    txDayPreTransferOpen = false;
+    resetTxDayGroupStates();
     txListPreTransferOpen = false;
     const listTypeEl = document.getElementById('listTypeFilter');
     if (listTypeEl) listTypeEl.value = '전체';
@@ -1518,8 +1526,7 @@ function changeViewMonth(delta) {
     const next = addMonthToYM(viewYear, viewMonth, delta);
     viewYear = next.y; viewMonth = next.m;
     selectedDateStr = getViewPeriodRange().start;
-    txDayAutoTransferOpen = true;
-    txDayPreTransferOpen = false;
+    resetTxDayGroupStates();
     txListPreTransferOpen = false;
     if (!document.getElementById('editTxId').value) document.getElementById('txDate').value = selectedDateStr;
     renderTab1();
@@ -1527,8 +1534,7 @@ function changeViewMonth(delta) {
 function goToday() {
     const now = new Date();
     viewYear = now.getFullYear(); viewMonth = now.getMonth() + 1; selectedDateStr = formatYMD(now);
-    txDayAutoTransferOpen = true;
-    txDayPreTransferOpen = false;
+    resetTxDayGroupStates();
     txListPreTransferOpen = false;
     if (!document.getElementById('editTxId').value) document.getElementById('txDate').value = selectedDateStr;
     renderTab1();
@@ -1622,9 +1628,13 @@ function renderCalendarView(period, periodEntries) {
 
 function selectCalendarDate(dateStr) {
     selectedDateStr = dateStr;
-    txDayAutoTransferOpen = true;
-    txDayPreTransferOpen = false;
+    resetTxDayGroupStates();
     if (!document.getElementById('editTxId').value) document.getElementById('txDate').value = dateStr;
+    renderTab1();
+}
+
+function toggleTxDayNormal() {
+    txDayNormalOpen = !txDayNormalOpen;
     renderTab1();
 }
 
@@ -1655,7 +1665,7 @@ function buildSelectedDayTxCardHtml(t) {
         : '';
     const borderCls = isAutoTransferLedgerTx(t)
         ? 'border-emerald-100'
-        : (isCollapsibleTransferTx(t) ? 'border-blue-100' : 'border-amber-100');
+        : (isCollapsibleTransferTx(t) ? 'border-blue-100' : 'border-rose-100');
 
     return `
         <div class="bg-white p-3 rounded-xl border ${borderCls} flex flex-wrap justify-between items-center gap-2 text-xs">
@@ -1686,7 +1696,7 @@ function renderSelectedDayPanel(dayDues = []) {
 
     const countParts = [];
     if (normalEntries.length > 0 || (autoEntries.length === 0 && preEntries.length === 0 && dayDues.length === 0)) {
-        countParts.push(`내역 ${normalEntries.length}건`);
+        countParts.push(`일반내역 ${normalEntries.length}건`);
     }
     if (autoEntries.length > 0) countParts.push(`정기지출 ${autoEntries.length}건`);
     if (preEntries.length > 0) countParts.push(`계좌이동·사전이체 ${preEntries.length}건`);
@@ -1700,7 +1710,34 @@ function renderSelectedDayPanel(dayDues = []) {
     }
 
     const dueHtml = renderPendingDueCardsHtml(dayDues, sy, sm);
-    const normalHtml = normalEntries.map(buildSelectedDayTxCardHtml).join('');
+
+    let normalHtml = '';
+    if (normalEntries.length > 0) {
+        let expCnt = 0, expSum = 0, incCnt = 0, incSum = 0, savCnt = 0, savSum = 0;
+        normalEntries.forEach(t => {
+            const b = getTypeBehavior(t.type);
+            const amt = Number(t.displayAmount) || 0;
+            if (b === 'expense') { expCnt++; expSum += amt; }
+            else if (b === 'income') { incCnt++; incSum += amt; }
+            else { savCnt++; savSum += amt; }
+        });
+        const normalSummaryParts = [];
+        if (expCnt > 0) normalSummaryParts.push(`<span class="text-rose-700 font-bold whitespace-nowrap">지출 ${expCnt}건 합계 ${expSum.toLocaleString()}원</span>`);
+        if (incCnt > 0) normalSummaryParts.push(`<span class="text-blue-700 font-bold whitespace-nowrap">수입 ${incCnt}건 합계 ${incSum.toLocaleString()}원</span>`);
+        if (savCnt > 0) normalSummaryParts.push(`<span class="text-purple-700 font-bold whitespace-nowrap">저축·충전 ${savCnt}건 합계 ${savSum.toLocaleString()}원</span>`);
+
+        normalHtml = `
+            <div class="bg-rose-50/60 rounded-xl border border-rose-200 overflow-hidden">
+                <div onclick="toggleTxDayNormal()" class="px-3 py-2 flex justify-between items-center gap-2 cursor-pointer hover:bg-rose-50 select-none text-xs">
+                    <div class="flex items-center gap-1.5 min-w-0 flex-wrap text-[11px]">
+                        <span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-bold text-[10px] shrink-0">일반내역</span>
+                        ${normalSummaryParts.join('<span class="text-gray-400">·</span>')}
+                    </div>
+                    <span class="text-[11px] text-rose-700 font-bold whitespace-nowrap shrink-0">${txDayNormalOpen ? '접기 ▲' : '펼치기 ▼'}</span>
+                </div>
+                ${txDayNormalOpen ? `<div class="border-t border-rose-200 p-2 space-y-1.5 bg-white/70">${normalEntries.map(buildSelectedDayTxCardHtml).join('')}</div>` : ''}
+            </div>`;
+    }
 
     let autoSectionHtml = '';
     if (autoEntries.length > 0) {
