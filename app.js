@@ -1514,7 +1514,7 @@ function buildSelectedDayTxCardHtml(t) {
         ? ` · 총 ${t.totalAmount.toLocaleString()}원${t.instIndex > 1 ? ` (원결제 ${t.originalDate})` : ''}`
         : '';
     const borderCls = isAutoTransferLedgerTx(t)
-        ? 'border-emerald-200'
+        ? 'border-emerald-100'
         : (isCollapsibleTransferTx(t) ? 'border-blue-100' : 'border-amber-100');
 
     return `
@@ -1571,21 +1571,21 @@ function renderSelectedDayPanel(dayDues = []) {
         });
         const autoTrSum = autoTrEntries.reduce((s, t) => s + (Number(t.displayAmount) || 0), 0);
         const autoTrNote = autoTrEntries.length > 0
-            ? `<span class="text-[10px] text-emerald-800 font-medium">(이체·저축 ${autoTrEntries.length}건, ${autoTrSum.toLocaleString()}원 포함)</span>`
+            ? `<span class="text-[10px] text-emerald-700 font-medium">(이체·저축 ${autoTrEntries.length}건, ${autoTrSum.toLocaleString()}원 포함)</span>`
             : '';
 
         autoSectionHtml = `
-            <div class="bg-emerald-50/70 rounded-xl border border-emerald-300 overflow-hidden shadow-sm">
-                <div onclick="toggleTxDayAutoTransfer()" class="px-3 py-2 bg-emerald-100/80 hover:bg-emerald-100 flex justify-between items-center gap-2 cursor-pointer select-none text-xs transition">
+            <div class="bg-emerald-50/60 rounded-xl border border-emerald-200 overflow-hidden">
+                <div onclick="toggleTxDayAutoTransfer()" class="px-3 py-2 flex justify-between items-center gap-2 cursor-pointer hover:bg-emerald-50 select-none text-xs">
                     <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
-                        <span class="px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold text-[10px] shrink-0">정기지출</span>
-                        <span class="font-bold text-emerald-950 whitespace-nowrap">${autoEntries.length}건</span>
-                        <span class="text-[11px] text-emerald-900 font-bold whitespace-nowrap">· 합계 ${autoSum.toLocaleString()}원</span>
+                        <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px] shrink-0">정기지출</span>
+                        <span class="font-bold text-emerald-900 whitespace-nowrap">${autoEntries.length}건</span>
+                        <span class="text-[11px] text-emerald-700 font-bold whitespace-nowrap">· 합계 ${autoSum.toLocaleString()}원</span>
                         ${autoTrNote}
                     </div>
-                    <span class="text-[11px] text-emerald-800 font-bold whitespace-nowrap shrink-0">${txDayAutoTransferOpen ? '접기 ▲' : '펼치기 ▼'}</span>
+                    <span class="text-[11px] text-emerald-700 font-bold whitespace-nowrap shrink-0">${txDayAutoTransferOpen ? '접기 ▲' : '펼치기 ▼'}</span>
                 </div>
-                ${txDayAutoTransferOpen ? `<div class="border-t border-emerald-200 p-2 space-y-1.5 bg-white/80">${autoEntries.map(buildSelectedDayTxCardHtml).join('')}</div>` : ''}
+                ${txDayAutoTransferOpen ? `<div class="border-t border-emerald-200 p-2 space-y-1.5 bg-white/70">${autoEntries.map(buildSelectedDayTxCardHtml).join('')}</div>` : ''}
             </div>`;
     }
 
