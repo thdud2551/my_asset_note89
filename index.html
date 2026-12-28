@@ -308,19 +308,20 @@
 
       <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 items-start">
         <div class="box-slowpoke p-4 sm:p-5 rounded-3xl shadow-sm space-y-3">
-          <div class="border-b border-pink-200 pb-3 space-y-2">
-            <div class="flex justify-between items-center gap-2">
-              <h3 class="title-font text-lg sm:text-xl text-pink-900">신용카드 청구·정산</h3>
-              <span id="cfHiddenZeroCount" class="text-[11px] text-gray-400 font-medium"></span>
+            <div class="border-b border-pink-200 pb-3 space-y-1.5">
+                <div class="flex justify-between items-center gap-2">
+                    <div class="flex items-baseline gap-1.5 min-w-0">
+                        <h3 class="title-font text-lg sm:text-xl text-pink-900 whitespace-nowrap">신용카드 청구·정산</h3>
+                        <span id="cfHiddenZeroCount" class="text-[11px] text-gray-400 font-medium truncate"></span>
+                    </div>
+                    <label class="flex items-center space-x-1 text-[11px] font-bold text-pink-800 cursor-pointer shrink-0 select-none whitespace-nowrap">
+                        <input type="checkbox" id="cfHideZeroCardsChk" onchange="toggleCfHideZeroCards(this.checked)" checked class="rounded accent-pink-500">
+                        <span>0원 숨기기</span>
+                    </label>
+                </div>
+                <p class="text-[11px] text-gray-500 leading-snug">카드를 클릭하면 상세내역·사전이체·정산 팝업이 열립니다.</p>
             </div>
-            <div class="flex justify-between items-center gap-2">
-              <p class="text-[11px] text-gray-500">카드를 클릭하면 상세·사전이체·정산 팝업이 열립니다.</p>
-              <label class="flex items-center space-x-1 text-[11px] font-bold text-pink-800 cursor-pointer shrink-0">
-                <input type="checkbox" id="cfHideZeroCardsChk" onchange="toggleCfHideZeroCards(this.checked)" checked class="rounded accent-pink-500">
-                <span>0원 숨기기</span>
-              </label>
-            </div>
-          </div>
+
           <!-- 신용카드 전체 청구 합계 요약 (PC·모바일 항상 표시) -->
           <div id="cfCardTotalSummary"></div>
           <!-- 모바일 전용 카드 목록 펼치기/접기 버튼 -->
@@ -452,7 +453,7 @@
         <div class="flex flex-wrap justify-between items-center gap-2 border-b border-orange-200 pb-3">
           <div>
             <h3 class="title-font text-lg text-orange-900">이번 달 정기 지출·이체 반영</h3>
-            <p class="text-xs text-gray-500">사전이체를 먼저 실행하거나, 출금일에 <b>[반영]</b>을 눌러 가계부에 즉시 기록할 수 있습니다.</p>
+            <p class="text-xs text-gray-500">날짜와 금액(신용카드는 할부 포함)을 확인·수정한 뒤 <b>[반영]</b>을 누르면 가계부에 즉시 기록됩니다.</p>
           </div>
           <div id="atSelectAllWrap" class="hidden flex items-center gap-3">
             <label class="flex items-center space-x-1.5 text-xs font-bold text-gray-700 cursor-pointer">
@@ -461,11 +462,6 @@
             </label>
             <button onclick="applySelectedAutoTransfers()" class="px-3.5 py-1.5 btn-orange rounded-xl text-xs shadow-sm whitespace-nowrap">선택 일괄 반영</button>
           </div>
-        </div>
-        <!-- 미반영 · 반영완료 통합 검색창 -->
-        <div class="flex items-center gap-2">
-          <input type="text" id="atExecSearchInput" oninput="renderAtMonthlyExecutionListFromState()" placeholder="미반영·반영완료 통합 검색 (항목명, 비고, 분류, 계좌)..." class="flex-1 min-w-0 p-2 px-3 bg-white border border-orange-200 rounded-xl text-xs focus:outline-none focus:border-orange-400">
-          <button type="button" id="atExecSearchClearBtn" onclick="clearAtExecSearch()" class="hidden px-2.5 py-2 bg-white hover:bg-orange-50 border border-orange-200 text-orange-800 rounded-xl text-xs font-bold whitespace-nowrap shrink-0">초기화</button>
         </div>
         <div id="atExecutionList" class="space-y-2.5"></div>
       </div>
@@ -1164,7 +1160,7 @@
                 </div>
                 <div>
                   <label class="block text-xs font-bold text-gray-600 mb-1">연결 출금 계좌</label>
-                  <select id="cardLinkedAccount" onchange="updateCardPreTransferPreview()" class="w-full p-2 border border-gray-300 rounded-xl text-xs bg-white"></select>
+                  <select id="cardLinkedAccount" class="w-full p-2 border border-gray-300 rounded-xl text-xs bg-white"></select>
                 </div>
               </div>
               <div class="bg-gray-50/80 p-3 rounded-xl border border-gray-200 grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
@@ -1210,20 +1206,6 @@
                 <div>
                   <label class="block text-xs font-bold text-blue-900 mb-1">초기 리볼빙 이월잔액 (원)</label>
                   <input type="text" inputmode="numeric" id="cardRevolving" oninput="formatCommaInput(this)" placeholder="0" value="0" class="w-full p-2 border border-blue-200 rounded-xl text-xs text-right">
-                </div>
-              </div>
-              <!-- 신용카드 결제 전 사전 계좌이동 원천 계좌 설정 -->
-              <div id="cardPreTransferWrap" class="bg-indigo-50/50 p-3.5 rounded-xl border border-indigo-200 space-y-2.5">
-                <label class="flex items-center space-x-2 text-xs cursor-pointer">
-                  <input type="checkbox" id="cardUsePreTransfer" onchange="toggleCardPreTransferFields(this.checked)" class="rounded accent-indigo-600">
-                  <span class="font-bold text-indigo-900">결제 전 다른 계좌에서 사전이체 (원천 계좌 연동)</span>
-                </label>
-                <div id="cardPreTransferBox" class="hidden pt-2 border-t border-indigo-200 space-y-2">
-                  <div>
-                    <label class="block text-xs font-bold text-indigo-900 mb-1">원천 계좌 (카드 대금을 먼저 보낼 통장)</label>
-                    <select id="cardPreTransferFrom" onchange="updateCardPreTransferPreview()" class="w-full p-2 bg-white border border-indigo-200 rounded-xl text-xs"></select>
-                  </div>
-                  <div id="cardPreTransferRouteHint" class="text-[11px] text-indigo-800 bg-white/80 px-2.5 py-1.5 rounded-lg border border-indigo-100"></div>
                 </div>
               </div>
               <div class="flex justify-end">

@@ -675,6 +675,7 @@ function selectThemeOption(themeName) {
 let activeMainTab = 'tab1';
 let viewYear = todayObj.getFullYear(), viewMonth = todayObj.getMonth() + 1;
 let selectedDateStr = formatYMD(todayObj), txViewMode = 'calendar';
+let txDayAutoTransferOpen = true;
 let txDayPreTransferOpen = false;
 let txListPreTransferOpen = false;
 let cfYear = todayObj.getFullYear(), cfMonth = todayObj.getMonth() + 1;
@@ -794,10 +795,11 @@ function goHomeAndResetUI() {
     if (userMenu) userMenu.classList.add('hidden');
     selectedGlobalUsers = null;
 
-    // 2. [가계부] 오늘 날짜 · 달력 뷰 · 검색/필터 초기화 · 계좌이동·사전이체 접힘 · 입력창 비우기
+    // 2. [가계부] 오늘 날짜 · 달력 뷰 · 검색/필터 초기화 · 정기지출 펼침 / 계좌이동·사전이체 접힘 · 입력창 비우기
     viewYear = nowY;
     viewMonth = nowM;
     selectedDateStr = nowStr;
+    txDayAutoTransferOpen = true;
     txDayPreTransferOpen = false;
     txListPreTransferOpen = false;
     const listTypeEl = document.getElementById('listTypeFilter');
@@ -900,6 +902,10 @@ function goHomeAndResetUI() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
+
+
+ // app 2부 내용 시작
+
 function renderAll() {
     applyTheme(db.config.theme);
     document.title = db.config.appTitle;
@@ -923,10 +929,9 @@ function renderAll() {
 }
 
 // =========================================================
-// [1. 가계부] 로직 (할부 월분할 · 계좌이동·사전이체 접이식 묶음 · 사전이체 중복 문구 제거)
+// [1. 가계부] 로직 (할부 월분할 · 구분/세부 정렬 · 정기지출/사전이체 접이식 묶음)
 // =========================================================
-// [계좌이동·사전이체] 접이식 묶음 및 달력 보라색 숫자 제외 대상 판별
-// (사전이체 전체 + 고정비 포함 미체크된 이체형 '계좌이동')
+// [계좌이동·사전이체] 달력 보라색 숫자 제외 및 접이식 대상 판별
 function isCollapsibleTransferTx(t) {
     if (!t) return false;
     if (t.isPreTransfer) return true;
@@ -936,6 +941,11 @@ function isCollapsibleTransferTx(t) {
     return false;
 }
 
+// [정기 지출]에서 반영된 본 내역 판별 (사전이체 제외, 고정비 미포함 계좌이동 및 할부 회차 포함)
+function isAutoTransferLedgerTx(t) {
+    return !!(t && !t.isPreTransfer && (t.fromAutoTransfer || t.autoTransferId));
+}
+
 // [가계부] 화면 표시용 메모: 파란 '사전이체' 배지가 붙는 경우 앞의 '[사전이체] ' 문구만 생략 (원본 데이터 유지)
 function getDisplayTxMemo(t) {
     const raw = String((t && t.memo) || '');
@@ -943,6 +953,26 @@ function getDisplayTxMemo(t) {
         return raw.replace(/^\[사전이체\]\s*/, '');
     }
     return raw;
+}
+
+// [가계부] 동일 날짜 내 정렬: 수입 -> 지출 -> 이체·저축 -> 선불·상품권 / 사용자 -> 대분류 -> 소분류 -> 내용
+function getTxBehaviorSortRank(typeName) {
+    const b = getTypeBehavior(typeName);
+    if (b === 'income') return 0;
+    if (b === 'expense') return 1;
+    if (b === 'transfer') return 2;
+    if (b === 'voucher') return 3;
+    return 4;
+}
+
+function compareLedgerEntriesInDay(a, b) {
+    return (
+        (getTxBehaviorSortRank(a.type) - getTxBehaviorSortRank(b.type)) ||
+        (getOwnerRank(a.user) - getOwnerRank(b.user)) ||
+        compareKorean(a.catMain || '', b.catMain || '') ||
+        compareKorean(a.catSub || '', b.catSub || '') ||
+        compareKorean(getDisplayTxMemo(a), getDisplayTxMemo(b))
+    );
 }
 
 function getExpandedTxEntriesForRange(startStr, endStr) {
@@ -1348,6 +1378,7 @@ function changeViewMonth(delta) {
     const next = addMonthToYM(viewYear, viewMonth, delta);
     viewYear = next.y; viewMonth = next.m;
     selectedDateStr = getViewPeriodRange().start;
+    txDayAutoTransferOpen = true;
     txDayPreTransferOpen = false;
     txListPreTransferOpen = false;
     if (!document.getElementById('editTxId').value) document.getElementById('txDate').value = selectedDateStr;
@@ -1356,6 +1387,7 @@ function changeViewMonth(delta) {
 function goToday() {
     const now = new Date();
     viewYear = now.getFullYear(); viewMonth = now.getMonth() + 1; selectedDateStr = formatYMD(now);
+    txDayAutoTransferOpen = true;
     txDayPreTransferOpen = false;
     txListPreTransferOpen = false;
     if (!document.getElementById('editTxId').value) document.getElementById('txDate').value = selectedDateStr;
@@ -1450,8 +1482,14 @@ function renderCalendarView(period, periodEntries) {
 
 function selectCalendarDate(dateStr) {
     selectedDateStr = dateStr;
+    txDayAutoTransferOpen = true;
     txDayPreTransferOpen = false;
     if (!document.getElementById('editTxId').value) document.getElementById('txDate').value = dateStr;
+    renderTab1();
+}
+
+function toggleTxDayAutoTransfer() {
+    txDayAutoTransferOpen = !txDayAutoTransferOpen;
     renderTab1();
 }
 
@@ -1475,7 +1513,9 @@ function buildSelectedDayTxCardHtml(t) {
     const instSub = t.isInstallmentSlice
         ? ` · 총 ${t.totalAmount.toLocaleString()}원${t.instIndex > 1 ? ` (원결제 ${t.originalDate})` : ''}`
         : '';
-    const borderCls = isCollapsibleTransferTx(t) ? 'border-blue-100' : 'border-amber-100';
+    const borderCls = isAutoTransferLedgerTx(t)
+        ? 'border-orange-100'
+        : (isCollapsibleTransferTx(t) ? 'border-blue-100' : 'border-amber-100');
 
     return `
         <div class="bg-white p-3 rounded-xl border ${borderCls} flex flex-wrap justify-between items-center gap-2 text-xs">
@@ -1499,14 +1539,16 @@ function renderSelectedDayPanel(dayDues = []) {
     document.getElementById('selectedDayTitle').textContent = `${selectedDateStr} 상세 내역`;
     document.getElementById('selectedDayBadges').innerHTML = renderSpecialBadgesHtml(selectedDateStr);
     const dayEntries = getExpandedTxEntriesForRange(selectedDateStr, selectedDateStr);
-    const normalEntries = dayEntries.filter(t => !isCollapsibleTransferTx(t));
-    const preEntries = dayEntries.filter(t => isCollapsibleTransferTx(t));
+    const autoEntries = dayEntries.filter(t => isAutoTransferLedgerTx(t)).sort(compareLedgerEntriesInDay);
+    const preEntries = dayEntries.filter(t => !isAutoTransferLedgerTx(t) && isCollapsibleTransferTx(t)).sort(compareLedgerEntriesInDay);
+    const normalEntries = dayEntries.filter(t => !isAutoTransferLedgerTx(t) && !isCollapsibleTransferTx(t)).sort(compareLedgerEntriesInDay);
     const [sy, sm] = selectedDateStr.split('-').map(Number);
 
     const countParts = [];
-    if (normalEntries.length > 0 || (preEntries.length === 0 && dayDues.length === 0)) {
+    if (normalEntries.length > 0 || (autoEntries.length === 0 && preEntries.length === 0 && dayDues.length === 0)) {
         countParts.push(`내역 ${normalEntries.length}건`);
     }
+    if (autoEntries.length > 0) countParts.push(`정기지출 ${autoEntries.length}건`);
     if (preEntries.length > 0) countParts.push(`계좌이동·사전이체 ${preEntries.length}건`);
     if (dayDues.length > 0) countParts.push(`납부예정 ${dayDues.length}건`);
     document.getElementById('selectedDayCount').textContent = countParts.join(' · ');
@@ -1519,8 +1561,35 @@ function renderSelectedDayPanel(dayDues = []) {
 
     const dueHtml = renderPendingDueCardsHtml(dayDues, sy, sm);
     const normalHtml = normalEntries.map(buildSelectedDayTxCardHtml).join('');
-    let preSectionHtml = '';
 
+    let autoSectionHtml = '';
+    if (autoEntries.length > 0) {
+        const autoSum = autoEntries.reduce((s, t) => s + (Number(t.displayAmount) || 0), 0);
+        const autoTrEntries = autoEntries.filter(t => {
+            const b = getTypeBehavior(t.type);
+            return b === 'transfer' || b === 'voucher';
+        });
+        const autoTrSum = autoTrEntries.reduce((s, t) => s + (Number(t.displayAmount) || 0), 0);
+        const autoTrNote = autoTrEntries.length > 0
+            ? `<span class="text-[10px] text-orange-700 font-medium">(이체·저축 ${autoTrEntries.length}건, ${autoTrSum.toLocaleString()}원 포함)</span>`
+            : '';
+
+        autoSectionHtml = `
+            <div class="bg-orange-50/60 rounded-xl border border-orange-200 overflow-hidden">
+                <div onclick="toggleTxDayAutoTransfer()" class="px-3 py-2 flex justify-between items-center gap-2 cursor-pointer hover:bg-orange-50 select-none text-xs">
+                    <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+                        <span class="px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 font-bold text-[10px] shrink-0">정기지출</span>
+                        <span class="font-bold text-orange-900 whitespace-nowrap">${autoEntries.length}건</span>
+                        <span class="text-[11px] text-orange-800 font-bold whitespace-nowrap">· 합계 ${autoSum.toLocaleString()}원</span>
+                        ${autoTrNote}
+                    </div>
+                    <span class="text-[11px] text-orange-700 font-bold whitespace-nowrap shrink-0">${txDayAutoTransferOpen ? '접기 ▲' : '펼치기 ▼'}</span>
+                </div>
+                ${txDayAutoTransferOpen ? `<div class="border-t border-orange-200 p-2 space-y-1.5 bg-white/70">${autoEntries.map(buildSelectedDayTxCardHtml).join('')}</div>` : ''}
+            </div>`;
+    }
+
+    let preSectionHtml = '';
     if (preEntries.length > 0) {
         const preSum = preEntries.reduce((s, t) => s + (Number(t.displayAmount) || 0), 0);
         preSectionHtml = `
@@ -1537,7 +1606,7 @@ function renderSelectedDayPanel(dayDues = []) {
             </div>`;
     }
 
-    listEl.innerHTML = dueHtml + normalHtml + preSectionHtml;
+    listEl.innerHTML = dueHtml + normalHtml + autoSectionHtml + preSectionHtml;
 }
 
 function toggleTxListPreTransfer() {
@@ -1610,7 +1679,7 @@ function buildTxListMobileCardHtml(t) {
     const instHint = t.isInstallmentSlice
         ? `<div class="text-[10px] text-gray-400">총 ${t.totalAmount.toLocaleString()}원${t.instIndex > 1 ? ` · 원결제 ${t.originalDate.slice(2).replace(/-/g, '.')}` : ''}</div>`
         : '';
-    const borderCls = isCollapsibleTransferTx(t) ? 'border-blue-100' : 'border-gray-200';
+    const borderCls = (!isAutoTransferLedgerTx(t) && isCollapsibleTransferTx(t)) ? 'border-blue-100' : 'border-gray-200';
 
     return `
         <div class="bg-white p-3 rounded-2xl border ${borderCls} space-y-1.5 text-xs">
@@ -1645,10 +1714,11 @@ function renderListView(passedEntries) {
     if (keyword) {
         entries = entries.filter(t => [t.memo, t.catMain, t.catSub, getAssetLabel(t.method), getAssetLabel(t.targetAsset)].some(v => (v || '').toLowerCase().includes(keyword)));
     }
-    entries.sort((a, b) => b.displayDate.localeCompare(a.displayDate) || compareKorean(a.memo, b.memo));
+    entries.sort((a, b) => b.displayDate.localeCompare(a.displayDate) || compareLedgerEntriesInDay(a, b));
 
-    const normalEntries = entries.filter(t => !isCollapsibleTransferTx(t));
-    const preEntries = entries.filter(t => isCollapsibleTransferTx(t));
+    // 리스트 뷰에서는 정기지출은 날짜 자리 유지, 수동 계좌이동·사전이체만 하단 접이식 묶음
+    const normalEntries = entries.filter(t => isAutoTransferLedgerTx(t) || !isCollapsibleTransferTx(t));
+    const preEntries = entries.filter(t => !isAutoTransferLedgerTx(t) && isCollapsibleTransferTx(t));
     const preSum = preEntries.reduce((s, t) => s + (Number(t.displayAmount) || 0), 0);
     const isPreOpen = !!keyword || txListPreTransferOpen;
 
@@ -1661,7 +1731,7 @@ function renderListView(passedEntries) {
         return;
     }
 
-    // 1. PC 5열 압축 표 렌더링 (일반 내역 + 하단 접이식 계좌이동·사전이체 묶음)
+    // 1. PC 5열 압축 표 렌더링 (일반·정기지출 날짜순 + 하단 접이식 계좌이동·사전이체 묶음)
     if (tbody) {
         let rowsHtml = normalEntries.map(t => buildTxListTableRowHtml(t, false)).join('');
         if (preEntries.length > 0) {
@@ -1686,7 +1756,7 @@ function renderListView(passedEntries) {
         tbody.innerHTML = rowsHtml;
     }
 
-    // 2. 모바일 카드형 리스트 렌더링 (일반 내역 + 하단 접이식 계좌이동·사전이체 묶음)
+    // 2. 모바일 카드형 리스트 렌더링
     if (cardList) {
         let cardsHtml = normalEntries.map(buildTxListMobileCardHtml).join('');
         if (preEntries.length > 0) {
@@ -1708,7 +1778,7 @@ function renderListView(passedEntries) {
 }
 
 // =========================================================
-// [2. 결제·출금] 로직 (신용카드 사전이체 · 건별 청구월 이동 · 리볼빙 수시/합산 상환)
+// [2. 결제·출금] 로직 (신용카드 사전이체 · 건별 청구월 이동 · 리볼빙 수시/합산 상환 · 상세 정렬)
 // =========================================================
 function getCardBillingPeriod(card, billY, billM) {
     const offsetMap = { '전전월': -2, '전월': -1, '당월': 0 };
@@ -1849,6 +1919,19 @@ function computeCardBillForMonth(card, billY, billM, filterByUser = false) {
     return { card, billingYM, period, payDate: makeClampedDate(billY, billM, 0, card.payDay || 25), items, grossAmount, itemPrepaidSum, amountPrepaidSum, remainingAmount: Math.max(0, grossAmount - itemPrepaidSum - amountPrepaidSum), settlement };
 }
 
+// [결제·출금] 정렬: 날짜 -> 유형(0:수입, 1:이체입금, 2:지출, 3:이체출금, 4:결제대금정산, 5:청구예정, 6:카드선결제, 7:리볼빙상환) -> 소유자 -> 계좌명 -> 항목명
+function compareCashflowEntries(a, b) {
+    const accA = findAsset(a.accountId);
+    const accB = findAsset(b.accountId);
+    return (
+        a.date.localeCompare(b.date) ||
+        ((a.cfSortGroup ?? 99) - (b.cfSortGroup ?? 99)) ||
+        (getOwnerRank(accA ? accA.owner : '') - getOwnerRank(accB ? accB.owner : '')) ||
+        compareKorean(accA ? accA.name : (a.account || ''), accB ? accB.name : (b.account || '')) ||
+        compareKorean(a.title || '', b.title || '')
+    );
+}
+
 function getCashflowEntriesForMonth(year, month, ignoreUserAndAccount = false) {
     const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
     const monthEnd = `${year}-${String(month).padStart(2, '0')}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`;
@@ -1874,26 +1957,26 @@ function getCashflowEntriesForMonth(year, month, ignoreUserAndAccount = false) {
         if (b === 'income') {
             if (isCC(mId) || !matchUserAccount(mId, t.user)) return;
             if ((accFilter !== '전체' && mId !== accFilter) || (accFilter === '전체' && isNonChecking(mId))) return;
-            entries.push({ id: 'CF_TX_' + t.id, date: t.date, kind: 'in', accountId: mId, account: getAssetLabel(mId), title: `[${t.catMain}] ${t.memo}`, sub: t.type, amount: amt, sourceType: 'tx' });
+            entries.push({ id: 'CF_TX_' + t.id, date: t.date, kind: 'in', cfSortGroup: 0, accountId: mId, account: getAssetLabel(mId), title: `[${t.catMain}] ${t.memo}`, sub: t.type, amount: amt, sourceType: 'tx' });
         } else if (b === 'expense') {
             if (isCC(mId)) return;
             const chkLinked = getChkLinkedId(mId), accId = chkLinked || mId;
             if (!matchUserAccount(accId, t.user)) return;
             if (!chkLinked && isNonChecking(accId) && (accFilter === '전체' || accFilter !== accId)) return;
             if (accFilter !== '전체' && accId !== accFilter) return;
-            entries.push({ id: 'CF_TX_' + t.id, date: t.date, kind: 'out', accountId: accId, account: getAssetLabel(accId), title: `[${t.catMain}] ${t.memo}`, sub: chkLinked ? `${getAssetLabel(mId, false)} (체크)` : t.type, amount: amt, sourceType: 'tx' });
+            entries.push({ id: 'CF_TX_' + t.id, date: t.date, kind: 'out', cfSortGroup: 2, accountId: accId, account: getAssetLabel(accId), title: `[${t.catMain}] ${t.memo}`, sub: chkLinked ? `${getAssetLabel(mId, false)} (체크)` : t.type, amount: amt, sourceType: 'tx' });
         } else if (b === 'transfer' || b === 'voucher') {
             if (accFilter === '전체') {
                 if (!isNonChecking(mId) && isNonChecking(toId) && matchUserAccount(mId, t.user)) {
                     const toAsset = findAsset(toId);
                     const subLabel = b === 'voucher' ? '상품권 충전' : (toAsset && toAsset.type === '일반대출' ? '대출 원금 상환' : '저축·투자');
-                    entries.push({ id: 'CF_TR_' + t.id, date: t.date, kind: 'out', accountId: mId, account: getAssetLabel(mId), title: `${t.memo} (→ ${getAssetLabel(toId)})`, sub: subLabel, amount: amt, sourceType: 'tx' });
+                    entries.push({ id: 'CF_TR_' + t.id, date: t.date, kind: 'out', cfSortGroup: 3, accountId: mId, account: getAssetLabel(mId), title: `${t.memo} (→ ${getAssetLabel(toId)})`, sub: subLabel, amount: amt, sourceType: 'tx' });
                 } else if (isNonChecking(mId) && !isNonChecking(toId) && matchUserAccount(toId, t.user)) {
-                    entries.push({ id: 'CF_TR_' + t.id, date: t.date, kind: 'in', accountId: toId, account: getAssetLabel(toId), title: `${t.memo} (${getAssetLabel(mId)} →)`, sub: '저축·투자 회수', amount: amt, sourceType: 'tx' });
+                    entries.push({ id: 'CF_TR_' + t.id, date: t.date, kind: 'in', cfSortGroup: 1, accountId: toId, account: getAssetLabel(toId), title: `${t.memo} (${getAssetLabel(mId)} →)`, sub: '저축·투자 회수', amount: amt, sourceType: 'tx' });
                 }
             } else {
-                if (mId === accFilter) entries.push({ id: 'CF_TR_O_' + t.id, date: t.date, kind: 'out', accountId: mId, account: getAssetLabel(mId), title: `${t.memo} (→ ${getAssetLabel(toId)})`, sub: t.type, amount: amt, sourceType: 'tx' });
-                else if (toId === accFilter) entries.push({ id: 'CF_TR_I_' + t.id, date: t.date, kind: 'in', accountId: toId, account: getAssetLabel(toId), title: `${t.memo} (${getAssetLabel(mId)} →)`, sub: t.type, amount: amt, sourceType: 'tx' });
+                if (mId === accFilter) entries.push({ id: 'CF_TR_O_' + t.id, date: t.date, kind: 'out', cfSortGroup: 3, accountId: mId, account: getAssetLabel(mId), title: `${t.memo} (→ ${getAssetLabel(toId)})`, sub: t.type, amount: amt, sourceType: 'tx' });
+                else if (toId === accFilter) entries.push({ id: 'CF_TR_I_' + t.id, date: t.date, kind: 'in', cfSortGroup: 1, accountId: toId, account: getAssetLabel(toId), title: `${t.memo} (${getAssetLabel(mId)} →)`, sub: t.type, amount: amt, sourceType: 'tx' });
             }
         }
     });
@@ -1907,12 +1990,13 @@ function getCashflowEntriesForMonth(year, month, ignoreUserAndAccount = false) {
             ? Number(ev.actualAmount)
             : (ev.type === 'revolving_repay' ? Number(ev.principalAmount !== undefined ? ev.principalAmount : ev.amount) : Number(ev.amount));
         if (amt <= 0) return;
+        const cfSortGroup = ev.type === 'settlement' ? 4 : (ev.type === 'revolving_repay' ? 7 : 6);
         const sub = ev.type === 'settlement'
             ? (Number(ev.revolvingRepayAmount) > 0 ? `결제 대금 정산 (리볼빙 ${Number(ev.revolvingRepayAmount).toLocaleString()}원 포함)` : '결제 대금 정산')
             : (ev.type === 'prepay_item'
                 ? '건별 선결제'
                 : (ev.type === 'revolving_repay' ? '리볼빙 원금 상환' : '카드 선결제'));
-        entries.push({ id: 'CF_EV_' + ev.id, eventId: ev.id, date: ev.date, kind: 'out', accountId: fromId, account: getAssetLabel(fromId), title: ev.memo, sub, amount: amt, sourceType: 'cardEvent' });
+        entries.push({ id: 'CF_EV_' + ev.id, eventId: ev.id, date: ev.date, kind: 'out', cfSortGroup, accountId: fromId, account: getAssetLabel(fromId), title: ev.memo, sub, amount: amt, sourceType: 'cardEvent' });
     });
 
     db.assets.filter(a => a.group === 'card' && a.type === '신용카드').forEach(card => {
@@ -1922,14 +2006,14 @@ function getCashflowEntriesForMonth(year, month, ignoreUserAndAccount = false) {
             const linkedId = resolveToAssetId(card.linkedAccount);
             if (accFilter !== '전체' && linkedId !== accFilter) return;
             entries.push({
-                id: `CF_S_${card.id}_${bill.billingYM}`, date: bill.payDate, kind: 'scheduled',
+                id: `CF_S_${card.id}_${bill.billingYM}`, date: bill.payDate, kind: 'scheduled', cfSortGroup: 5,
                 accountId: linkedId, account: linkedId ? getAssetLabel(linkedId) : '계좌 미지정',
                 title: `[청구 예정] ${getAssetLabel(card.id)} 카드대금`, sub: `결제일 ${month}월 ${card.payDay}일`,
                 amount: bill.remainingAmount, sourceType: 'scheduled'
             });
         }
     });
-    return entries.sort((a, b) => a.date.localeCompare(b.date));
+    return entries.sort(compareCashflowEntries);
 }
 
 function renderTab2() {
@@ -2033,20 +2117,21 @@ function renderCfCardBillingBoxes() {
         if (allCards.length === 0) {
             summaryEl.innerHTML = '';
         } else {
-            const subParts = [];
-            if (settledCardCount > 0) subParts.push(`결제완료 ${totalSettled.toLocaleString()}원 (${settledCardCount}장)`);
-            if (totalPrepaid > 0) subParts.push(`선결제 ${totalPrepaid.toLocaleString()}원`);
-            if (totalRevRepay > 0) subParts.push(`리볼빙상환 ${totalRevRepay.toLocaleString()}원`);
-            const subText = subParts.length > 0 ? subParts.join(' · ') : `총 청구원금 ${totalGross.toLocaleString()}원`;
+            const line1Parts = [`당월청구 ${totalGross.toLocaleString()}원`];
+            if (settledCardCount > 0) line1Parts.push(`결제완료 ${totalSettled.toLocaleString()}원 (${settledCardCount}장)`);
+            const line2Parts = [];
+            if (totalPrepaid > 0) line2Parts.push(`선결제 ${totalPrepaid.toLocaleString()}원`);
+            if (totalRevRepay > 0) line2Parts.push(`리볼빙상환 ${totalRevRepay.toLocaleString()}원`);
+
             summaryEl.innerHTML = `
-                <div class="bg-white p-3.5 rounded-2xl border-2 border-pink-300 shadow-sm space-y-1">
+                <div class="bg-white p-3.5 rounded-2xl border-2 border-pink-300 shadow-sm space-y-1.5">
                     <div class="flex justify-between items-baseline gap-2">
                         <span class="text-xs font-bold text-pink-900">남은 결제 예정 합계 <span class="text-[10px] font-normal text-gray-500">(${pendingCardCount}장)</span></span>
                         <span class="text-lg font-bold text-rose-600 whitespace-nowrap">${totalRemaining.toLocaleString()}원</span>
                     </div>
-                    <div class="text-[11px] text-gray-500 flex justify-between items-center gap-2">
-                        <span class="truncate">${subText}</span>
-                        ${settledCardCount > 0 ? `<span class="text-gray-400 shrink-0 whitespace-nowrap">총 ${totalGross.toLocaleString()}원</span>` : ''}
+                    <div class="text-[11px] text-gray-500 space-y-0.5 leading-snug">
+                        <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">${line1Parts.map(p => `<span class="whitespace-nowrap">${p}</span>`).join('<span class="text-gray-300">·</span>')}</div>
+                        ${line2Parts.length > 0 ? `<div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-purple-700/90 font-medium">${line2Parts.map(p => `<span class="whitespace-nowrap">${p}</span>`).join('<span class="text-gray-300">·</span>')}</div>` : ''}
                     </div>
                 </div>`;
         }
@@ -2095,12 +2180,12 @@ function renderCfCardBillingBoxes() {
             : '';
         const revLine = (curRev > 0 || revRepaySum > 0)
             ? `<div class="flex items-center justify-between gap-1.5 pt-1 border-t border-rose-100 text-[10px] font-bold flex-wrap">
-                 ${curRev > 0
-                     ? `<span class="text-rose-600 whitespace-nowrap">리볼빙 잔액 ${curRev.toLocaleString()}원</span>`
-                     : `<span class="text-emerald-700 whitespace-nowrap">리볼빙 완납</span>`}
                  ${revRepaySum > 0
                      ? `<span class="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 whitespace-nowrap">당월 상환 ${revRepaySum.toLocaleString()}원</span>`
-                     : ''}
+                     : `<span></span>`}
+                 ${curRev > 0
+                     ? `<span class="text-rose-600 whitespace-nowrap ml-auto">리볼빙 잔액 ${curRev.toLocaleString()}원</span>`
+                     : `<span class="text-emerald-700 whitespace-nowrap ml-auto">리볼빙 완납</span>`}
                </div>`
             : '';
 
@@ -3242,6 +3327,9 @@ function openCustomModal(html) {
 }
 function closeCustomModal() { document.getElementById('customModal').classList.add('hidden'); }
 
+
+    // app 3부 내용 시작
+
 // =========================================================
 // [6. 설정] 로직
 // =========================================================
@@ -4378,3 +4466,4 @@ window.addEventListener('DOMContentLoaded', () => {
     renderAll();
     applyKoreanInputHints(document);
 });
+
