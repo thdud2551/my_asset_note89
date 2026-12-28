@@ -68,27 +68,31 @@ function goSum3Today() {
 
 function setSum3Mode(mode) {
     sum3Mode = mode;
-    document.getElementById('sum3ModeMonth').className = mode === 'month' ? "px-2.5 sm:px-3 py-1 text-xs font-bold rounded-lg bg-white text-gray-800 shadow-sm whitespace-nowrap" : "px-2.5 sm:px-3 py-1 text-xs font-bold rounded-lg text-gray-500 whitespace-nowrap";
-    document.getElementById('sum3ModeYear').className = mode === 'year' ? "px-2.5 sm:px-3 py-1 text-xs font-bold rounded-lg bg-white text-gray-800 shadow-sm whitespace-nowrap" : "px-2.5 sm:px-3 py-1 text-xs font-bold rounded-lg text-gray-500 whitespace-nowrap";
+    const activeCls = "px-2.5 sm:px-3 py-1 text-xs font-bold rounded-full border border-amber-300 bg-amber-100 text-amber-900 shadow-sm whitespace-nowrap transition sum3-pill-active-amber";
+    const inactiveCls = "px-2.5 sm:px-3 py-1 text-xs font-bold rounded-full border border-transparent text-gray-500 hover:text-gray-700 whitespace-nowrap transition sum3-pill-inactive";
+    document.getElementById('sum3ModeMonth').className = mode === 'month' ? activeCls : inactiveCls;
+    document.getElementById('sum3ModeYear').className = mode === 'year' ? activeCls : inactiveCls;
     document.getElementById('sum3TodayBtn').textContent = mode === 'year' ? '올해' : '이번 달';
     renderTab3();
 }
 
 function setSum3Basis(basis) {
     sum3Basis = basis;
-    document.getElementById('sum3BasisConsume').className = basis === 'consume' ? "px-2.5 sm:px-3 py-1 text-xs font-bold rounded-lg bg-white text-gray-800 shadow-sm whitespace-nowrap" : "px-2.5 sm:px-3 py-1 text-xs font-bold rounded-lg text-gray-500 whitespace-nowrap";
-    document.getElementById('sum3BasisCashflow').className = basis === 'cashflow' ? "px-2.5 sm:px-3 py-1 text-xs font-bold rounded-lg bg-white text-gray-800 shadow-sm whitespace-nowrap" : "px-2.5 sm:px-3 py-1 text-xs font-bold rounded-lg text-gray-500 whitespace-nowrap";
+    const activeCls = "px-2.5 sm:px-3 py-1 text-xs font-bold rounded-full border border-pink-300 bg-pink-100 text-pink-900 shadow-sm whitespace-nowrap transition sum3-pill-active-pink";
+    const inactiveCls = "px-2.5 sm:px-3 py-1 text-xs font-bold rounded-full border border-transparent text-gray-500 hover:text-gray-700 whitespace-nowrap transition sum3-pill-inactive";
+    document.getElementById('sum3BasisConsume').className = basis === 'consume' ? activeCls : inactiveCls;
+    document.getElementById('sum3BasisCashflow').className = basis === 'cashflow' ? activeCls : inactiveCls;
     renderTab3();
 }
 
 function setSum3Nature(nature) {
     sum3Nature = nature;
+    const activeCls = "px-2.5 sm:px-3 py-1 text-xs font-bold rounded-full border border-blue-300 bg-blue-100 text-blue-900 shadow-sm whitespace-nowrap transition sum3-pill-active-blue";
+    const inactiveCls = "px-2.5 sm:px-3 py-1 text-xs font-bold rounded-full border border-transparent text-gray-500 hover:text-gray-700 whitespace-nowrap transition sum3-pill-inactive";
     ['all', 'fixed', 'variable'].forEach(n => {
         const el = document.getElementById('sum3Nature_' + n);
         if (!el) return;
-        el.className = (n === nature)
-            ? "px-2.5 sm:px-3 py-1 text-xs font-bold rounded-lg bg-white text-gray-800 shadow-sm whitespace-nowrap"
-            : "px-2.5 sm:px-3 py-1 text-xs font-bold rounded-lg text-gray-500 whitespace-nowrap";
+        el.className = (n === nature) ? activeCls : inactiveCls;
     });
     renderTab3();
 }

@@ -310,6 +310,31 @@ body {
 [data-theme="dark"] button.bg-red-50 { color: #FCA5A5 !important; }
 [data-theme="dark"] button.bg-gray-100 { color: #E5E7EB !important; }
 
+/* [지출 분석] 상단 3개 필터 그룹 선택 알약 버튼 (소프트 다크 고대비) */
+[data-theme="dark"] button.sum3-pill-inactive {
+    background-color: transparent !important;
+    border-color: transparent !important;
+    color: #9CA3AF !important;
+}
+[data-theme="dark"] button.sum3-pill-inactive:hover {
+    color: #E5E7EB !important;
+}
+[data-theme="dark"] button.sum3-pill-active-amber {
+    background-color: rgba(217, 164, 65, 0.25) !important;
+    border-color: #F59E0B !important;
+    color: #FDE68A !important;
+}
+[data-theme="dark"] button.sum3-pill-active-blue {
+    background-color: rgba(59, 130, 246, 0.25) !important;
+    border-color: #60A5FA !important;
+    color: #BFDBFE !important;
+}
+[data-theme="dark"] button.sum3-pill-active-pink {
+    background-color: rgba(236, 72, 153, 0.25) !important;
+    border-color: #F472B6 !important;
+    color: #FBCFE8 !important;
+}
+
 /* 다크 모드 배지(수입형, 지출형, 반영완료, 카드구분, 기념일 등) 밝은 바탕 + 고대비 글씨 */
 [data-theme="dark"] span.bg-rose-50,
 [data-theme="dark"] span.bg-rose-100 {
