@@ -808,6 +808,9 @@
 
     <!-- [5. 자산 현황] 메인 섹션 -->
     <section id="tab5" class="hidden space-y-4 sm:space-y-5">
+      <!-- 반기 자산 결산 안내 배너 (6월 말~7월 초 · 12월 말~1월 초 미저장 시 자동 표시) -->
+      <div id="asset5HalfYearBanner" class="hidden bg-amber-50/70 border-2 border-amber-200 rounded-2xl px-4 py-3 text-xs flex flex-wrap justify-between items-center gap-2 shadow-sm"></div>
+
       <div class="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
         <div class="bg-white p-4 sm:p-5 rounded-2xl border-2 border-blue-100 shadow-sm flex flex-col justify-between space-y-1.5">
           <div class="flex justify-between items-center">
@@ -881,14 +884,35 @@
         <div class="bg-white p-4 sm:p-5 rounded-3xl shadow-sm border border-gray-200 space-y-4">
           <div class="flex flex-wrap justify-between items-center gap-2 border-b border-gray-100 pb-2.5">
             <h3 id="asset5TrendTitle" class="title-font text-base sm:text-lg text-gray-800">최근 6개월 순자산 추이</h3>
-            <div class="flex bg-gray-100 p-1 rounded-xl">
-              <button onclick="setAsset5TrendMode('6m')" id="asset5Trend6m" class="px-3 py-1 text-xs font-bold rounded-lg bg-white text-gray-800 shadow-sm whitespace-nowrap">6개월</button>
-              <button onclick="setAsset5TrendMode('year')" id="asset5TrendYear" class="px-3 py-1 text-xs font-bold rounded-lg text-gray-500 whitespace-nowrap">올해 전체</button>
+            <div class="flex bg-gray-100 p-1 rounded-full gap-0.5 border border-gray-200">
+              <button onclick="setAsset5TrendMode('6m')" id="asset5Trend6m" class="px-2.5 sm:px-3 py-1 text-xs font-bold rounded-full border border-blue-300 bg-blue-100 text-blue-900 shadow-sm whitespace-nowrap transition sum3-pill-active-blue">6개월</button>
+              <button onclick="setAsset5TrendMode('year')" id="asset5TrendYear" class="px-2.5 sm:px-3 py-1 text-xs font-bold rounded-full border border-transparent text-gray-500 hover:text-gray-700 whitespace-nowrap transition sum3-pill-inactive">올해 전체</button>
+              <button onclick="setAsset5TrendMode('half')" id="asset5TrendHalf" class="px-2.5 sm:px-3 py-1 text-xs font-bold rounded-full border border-transparent text-gray-500 hover:text-gray-700 whitespace-nowrap transition sum3-pill-inactive">반기 추이</button>
             </div>
           </div>
           <div class="overflow-x-auto pb-1">
             <div id="asset5TrendChart" class="grid gap-1 sm:gap-1.5 items-stretch h-48 pt-2 pb-1"></div>
           </div>
+        </div>
+      </div>
+
+      <!-- 반기 자산 결산 기록 (6월 말 · 12월 말 스냅샷 · PC·모바일 기본 접힘) -->
+      <div class="bg-white p-4 sm:p-5 rounded-3xl shadow-sm border border-gray-200 space-y-4">
+        <div class="flex flex-wrap justify-between items-center gap-2">
+          <div onclick="toggleCollapsibleSection('asset5SnapshotBody', 'asset5SnapshotToggleBtn', '목록 펼치기 ▼', '접기 ▲')" class="flex items-center gap-2 min-w-0 cursor-pointer select-none">
+            <h3 class="title-font text-base sm:text-lg text-gray-800 whitespace-nowrap">반기 자산 결산 기록</h3>
+            <span id="asset5SnapshotCountBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold whitespace-nowrap">0건</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
+            <button type="button" onclick="openSaveHalfYearSnapshotModal()" class="px-2.5 sm:px-3 py-1.5 btn-yellow rounded-xl text-[11px] sm:text-xs shadow-sm whitespace-nowrap">+ 결산 저장</button>
+            <button type="button" onclick="openManualHalfYearSnapshotModal()" class="px-2.5 sm:px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-[11px] sm:text-xs whitespace-nowrap">+ 과거 반기 입력</button>
+            <button type="button" id="asset5SnapshotToggleBtn" onclick="toggleCollapsibleSection('asset5SnapshotBody', 'asset5SnapshotToggleBtn', '목록 펼치기 ▼', '접기 ▲')" class="px-2.5 sm:px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-[11px] sm:text-xs whitespace-nowrap">목록 펼치기 ▼</button>
+          </div>
+        </div>
+
+        <div id="asset5SnapshotBody" class="hidden space-y-3 pt-3 border-t border-gray-100">
+          <p class="text-xs text-gray-500">6월 말·12월 말 기준으로 자산·부채·평가액을 고정 보관합니다. 항목을 누르면 당시 자산 구성과 계좌별 상세 내역을 확인할 수 있습니다.</p>
+          <div id="asset5SnapshotList"></div>
         </div>
       </div>
     </section>

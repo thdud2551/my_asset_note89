@@ -67,7 +67,8 @@ function getDefaultDb() {
         monthlyBudgets: {},
         transactions: [],
         cardEvents: [],
-        autoTransfers: []
+        autoTransfers: [],
+        assetSnapshots: []
     };
 }
 
@@ -299,6 +300,7 @@ function migrateDbData() {
     if (!db.autoTransfers) db.autoTransfers = [];
     if (!db.anniversaries) db.anniversaries = [];
     if (!db.monthlyBudgets) db.monthlyBudgets = {};
+    if (!Array.isArray(db.assetSnapshots)) db.assetSnapshots = [];
     if (!db.txTypes || db.txTypes.length === 0) db.txTypes = getDefaultDb().txTypes;
     if (!db.config.theme) db.config.theme = 'pastel';
     if (db.config.appTitle === '포켓몬 자산노트') db.config.appTitle = '나만의 자산노트';
@@ -997,10 +999,11 @@ function goHomeAndResetUI() {
     if (typeof setSum3Nature === 'function') setSum3Nature('all');
     if (typeof setSum3Basis === 'function') setSum3Basis('consume');
 
-    // 6. [자산 현황] 6개월 추이 · 보유자산/부채 아코디언 기본 접힘
+    // 6. [자산 현황] 6개월 추이 · 보유자산/부채/반기결산 아코디언 기본 접힘
     if (typeof asset5ExpandedBank !== 'undefined') asset5ExpandedBank = {};
     if (typeof asset5ExpandedDebt !== 'undefined') asset5ExpandedDebt = {};
     if (typeof setAsset5TrendMode === 'function') setAsset5TrendMode('6m');
+    closeCollapsibleSection('asset5SnapshotBody', 'asset5SnapshotToggleBtn', '목록 펼치기 ▼');
 
     // 7. [설정] 하위 탭 1번 · 모든 신규 등록 폼/목록/비상 백업/초기화 영역 기본 접힘
     switchSubTab('sub1');
@@ -3633,6 +3636,12 @@ function editUser(idx) {
         db.transactions.forEach(t => { if (t.user === oldName) t.user = trimmed; });
         db.autoTransfers.forEach(a => { if (a.user === oldName) a.user = trimmed; });
         db.assets.forEach(a => { if (a.owner === oldName) a.owner = trimmed; });
+        (db.assetSnapshots || []).forEach(s => {
+            if (s.ownerScope === oldName) s.ownerScope = trimmed;
+            (s.bankItems || []).forEach(b => { if (b.owner === oldName) b.owner = trimmed; });
+            (s.debtItems || []).forEach(d => { if (d.owner === oldName) d.owner = trimmed; });
+            (s.cardDebtItems || []).forEach(c => { if (c.owner === oldName) c.owner = trimmed; });
+        });
         saveDb();
     }
 }
@@ -4593,6 +4602,7 @@ function summarizeDbCounts(targetDb) {
         assetCount: Array.isArray(d.assets) ? d.assets.length : 0,
         atCount: Array.isArray(d.autoTransfers) ? d.autoTransfers.length : 0,
         annivCount: Array.isArray(d.anniversaries) ? d.anniversaries.length : 0,
+        snapshotCount: Array.isArray(d.assetSnapshots) ? d.assetSnapshots.length : 0,
         usersText: Array.isArray(d.users) && d.users.length ? d.users.join(', ') : '-'
     };
 }
@@ -4628,6 +4638,7 @@ function openRestorePreviewModal(parsedDb, sourceLabel, onConfirm) {
                     <tr><td class="py-2 px-3 font-bold text-gray-700">자산·카드·부채</td><td class="py-2 px-3 text-right text-gray-500">${cur.assetCount.toLocaleString()}건</td><td class="py-2 px-3 text-right font-bold text-blue-700">${bak.assetCount.toLocaleString()}건</td></tr>
                     <tr><td class="py-2 px-3 font-bold text-gray-700">정기 지출 항목</td><td class="py-2 px-3 text-right text-gray-500">${cur.atCount.toLocaleString()}건</td><td class="py-2 px-3 text-right font-bold text-blue-700">${bak.atCount.toLocaleString()}건</td></tr>
                     <tr><td class="py-2 px-3 font-bold text-gray-700">등록된 기념일</td><td class="py-2 px-3 text-right text-gray-500">${cur.annivCount.toLocaleString()}건</td><td class="py-2 px-3 text-right font-bold text-blue-700">${bak.annivCount.toLocaleString()}건</td></tr>
+                    <tr><td class="py-2 px-3 font-bold text-gray-700">반기 자산 결산</td><td class="py-2 px-3 text-right text-gray-500">${cur.snapshotCount.toLocaleString()}건</td><td class="py-2 px-3 text-right font-bold text-blue-700">${bak.snapshotCount.toLocaleString()}건</td></tr>
                     <tr><td class="py-2 px-3 font-bold text-gray-700">사용자 목록</td><td class="py-2 px-3 text-right text-gray-500 truncate max-w-[110px]">${escHtml(cur.usersText)}</td><td class="py-2 px-3 text-right font-bold text-blue-700 truncate max-w-[110px]">${escHtml(bak.usersText)}</td></tr>
                 </tbody>
             </table>
