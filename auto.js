@@ -628,3 +628,1346 @@ function buildAtExecInstSelectHtml(at, selectedInstMonths, ym) {
     }
     return `<select id="atExecInst_${at.id}" onchange="updateAtExecDraft('${ym}', '${at.id}', 'instMonths', Number(this.value))" title="신용카드 할부 개월 수" class="w-[78px] p-1.5 bg-pink-50/50 border border-pink-200 rounded-xl text-xs font-bold text-pink-900">${opts}</select>`;
 }
+
+function renderAtMonthlyExecutionList(dueItems, instFollowups, ym) {
+    const container = document.getElementById('atExecutionList');
+    const selectAllWrap = document.getElementById('atSelectAllWrap');
+    const execKeyword = (document.getElementById('atExecSearchInput')?.value || '').trim().toLowerCase();
+    const clearBtn = document.getElementById('atExecSearchClearBtn');
+    if (clearBtn) clearBtn.classList.toggle('hidden', !execKeyword);
+
+    const allPendingItems = dueItems.filter(x => !x.applied);
+    const allAppliedDueItems = dueItems.filter(x => !!x.applied);
+
+    const validPendingSet = new Set(allPendingItems.map(x => x.at.id));
+    Array.from(atSelectedPendingIds).forEach(id => {
+        if (!validPendingSet.has(id)) atSelectedPendingIds.delete(id);
+    });
+
+    const pendingItems = execKeyword
+        ? allPendingItems.filter(x => matchesAtExecKeyword(x.at, execKeyword))
+        : allPendingItems;
+
+    const appliedDueItems = execKeyword
+        ? allAppliedDueItems.filter(x => matchesAtExecKeyword(x.at, execKeyword))
+        : allAppliedDueItems;
+
+    const filteredFollowups = execKeyword
+        ? (instFollowups || []).filter(f => matchesFollowupExecKeyword(f, execKeyword))
+        : (instFollowups || []);
+
+    if (selectAllWrap) {
+        selectAllWrap.classList.toggle('hidden', allPendingItems.length === 0);
+        const bulkBtn = selectAllWrap.querySelector('button');
+        if (bulkBtn) {
+            bulkBtn.textContent = atSelectedPendingIds.size > 0
+                ? `선택 일괄 반영 (${atSelectedPendingIds.size}건)`
+                : '선택 일괄 반영';
+        }
+    }
+    const selectAllChk = document.getElementById('atSelectAllChk');
+    if (selectAllChk) {
+        const allSel = allPendingItems.length > 0 && allPendingItems.every(x => atSelectedPendingIds.has(x.at.id));
+        const someSel = atSelectedPendingIds.size > 0 && !allSel;
+        selectAllChk.checked = allSel;
+        selectAllChk.indeterminate = someSel;
+    }
+
+    const appliedEntries = [
+        ...appliedDueItems.map(item => ({
+            isFollowup: false,
+            sortKey: item.at,
+            item
+        })),
+        ...filteredFollowups.map(f => ({
+            isFollowup: true,
+            sortKey: f.sortKey,
+            followup: f
+        }))
+    ].sort((a, b) => compareAutoTransferItems(a.sortKey, b.sortKey));
+
+    if (allPendingItems.length === 0 && allAppliedDueItems.length === 0 && (instFollowups || []).length === 0) {
+        container.innerHTML = `<div class="bg-white p-8 rounded-2xl border border-orange-100 text-center text-xs text-gray-400">이번 달에 예정된 정기 지출·이체 항목이 없습니다. 아래에서 새 항목을 등록해 보세요.</div>`;
+        return;
+    }
+
+    if (execKeyword && pendingItems.length === 0 && appliedEntries.length === 0) {
+        container.innerHTML = `<div class="bg-white p-8 rounded-2xl border border-orange-100 text-center text-xs text-gray-400">검색 조건에 맞는 미반영·반영완료 항목이 없습니다.</div>`;
+        return;
+    }
+
+    // ---------------------------------------------------------
+    // 1) 미반영 목록 (사전이체 완료 비율 X건/Y건 · 미입력 배지 제거 · 이체일/금액 우측 정렬)
+    // ---------------------------------------------------------
+    let pendingHtml = '';
+    const indeterminateUserChkIds = [];
+
+    if (allPendingItems.length === 0) {
+        pendingHtml = `
+            <div class="bg-green-50 p-5 rounded-2xl border border-green-200 text-center text-xs font-bold text-green-800">
+                이번 달 예정된 정기 지출·이체를 모두 반영했습니다.
+            </div>`;
+    } else if (pendingItems.length > 0) {
+        const pendingGroups = groupEntriesByOwner(pendingItems, x => x.at.user);
+        const allPendingOpen = pendingGroups.every(g => !!atPendingExpandedUsers[g.owner]);
+        const pendingTotalSum = pendingItems.reduce((s, x) => s + x.displayAmount, 0);
+
+        const groupCardsHtml = pendingGroups.map((g, gIdx) => {
+            const isOpen = !!execKeyword || !!atPendingExpandedUsers[g.owner];
+            const escOwner = g.owner.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+            const groupSum = g.items.reduce((s, x) => s + x.displayAmount, 0);
+            const specificCount = g.items.filter(x => x.at.cycleType === 'specific').length;
+            const preTargetCount = g.items.filter(x => !!getPreTransferInfoForAt(x.at) || !!x.preTx).length;
+            const preDoneCount = g.items.filter(x => !!x.preTx).length;
+            const preAllDone = preTargetCount > 0 && preDoneCount >= preTargetCount;
+            const preBadgeCls = preAllDone ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800';
+            const selCount = g.items.filter(x => atSelectedPendingIds.has(x.at.id)).length;
+            const allGroupSel = g.items.length > 0 && selCount === g.items.length;
+            const chkId = `atPendingUserChk_${gIdx}`;
+            if (selCount > 0 && !allGroupSel) indeterminateUserChkIds.push(chkId);
+
+            const bodyHtml = isOpen ? `
+                <div class="border-t border-orange-100 p-2.5 sm:p-3 space-y-2 bg-orange-50/30">
+                    ${g.items.map(({ at, sched, applied, preTx, exp }) => {
+                        const b = getTypeBehavior(at.type);
+                        const isTr = (b === 'transfer' || b === 'voucher');
+                        const methodHtml = isTr ? `${getAtAssetLabelHtml(at.method)} → ${getAtAssetLabelHtml(at.targetAsset)}` : getAtAssetLabelHtml(at.method);
+                        const badges = buildAtItemBadgesHtml(at, sched, applied, exp, ym, preTx);
+                        const draft = getAtDraftValues(at, sched, exp, ym, preTx);
+                        const instSelectHtml = buildAtExecInstSelectHtml(at, draft.instMonths, ym);
+                        const isChecked = atSelectedPendingIds.has(at.id);
+                        const preInfo = getPreTransferInfoForAt(at);
+                        const noteHtml = at.note
+                            ? `<div class="text-[11px] text-amber-800 bg-amber-50/70 border border-amber-100 rounded-lg px-2 py-0.5 truncate" title="${escHtml(at.note)}">메모: ${escHtml(at.note)}</div>`
+                            : '';
+
+                        let preTransferBarHtml = '';
+                        if (preTx) {
+                            preTransferBarHtml = `
+                                <div class="w-full pt-2 mt-1 border-t border-emerald-100 flex flex-wrap justify-between items-center gap-2 text-[11px] bg-emerald-50/60 px-2.5 py-1.5 rounded-xl">
+                                    <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                        <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px] shrink-0">사전이체 완료</span>
+                                        <span class="text-gray-600 truncate">${getAtAssetLabelHtml(preTx.method)} → ${getAtAssetLabelHtml(preTx.targetAsset)}</span>
+                                    </div>
+                                    <div class="flex flex-wrap items-center gap-2 ml-auto shrink-0">
+                                        <span class="font-bold text-emerald-900 whitespace-nowrap">이체일 ${preTx.date}</span>
+                                        <span class="text-emerald-300">|</span>
+                                        <span class="font-bold text-emerald-900 whitespace-nowrap">이체금액 ${Number(preTx.amount).toLocaleString()}원</span>
+                                        <button type="button" onclick="cancelPreTransferOnly('${preTx.id}')" class="px-2 py-1 bg-white hover:bg-red-50 border border-red-200 text-red-600 rounded-lg text-[10px] font-bold whitespace-nowrap shrink-0">이체 취소</button>
+                                    </div>
+                                </div>`;
+                        } else if (preInfo) {
+                            const preDayTxt = preInfo.day === 31 ? '말일' : `${preInfo.day}일`;
+                            preTransferBarHtml = `
+                                <div class="w-full pt-2 mt-1 border-t border-blue-100 flex flex-wrap justify-between items-center gap-2 text-[11px] bg-blue-50/50 px-2.5 py-1.5 rounded-xl">
+                                    <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                        <span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px] shrink-0">사전이체</span>
+                                        <span class="text-blue-900 font-bold whitespace-nowrap">매월 ${preDayTxt}</span>
+                                        <span class="text-gray-600 truncate">${getAtAssetLabelHtml(preInfo.fromId)} → ${getAtAssetLabelHtml(preInfo.targetId)}</span>
+                                    </div>
+                                    <button type="button" onclick="openPreTransferModal('${at.id}')" title="이체 날짜와 금액을 입력해 사전이체만 먼저 반영합니다" class="px-2.5 py-1 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-[11px] font-bold whitespace-nowrap shadow-sm ml-auto shrink-0">이체 반영</button>
+                                </div>`;
+                        }
+
+                        return `
+                            <div class="bg-white p-3 rounded-xl border border-orange-200 space-y-1.5 text-xs shadow-sm">
+                                <div class="flex flex-wrap justify-between items-center gap-2.5">
+                                    <div class="flex items-start gap-2 min-w-[200px] flex-1">
+                                        <input type="checkbox" class="at-bulk-chk mt-1 rounded accent-orange-500" value="${at.id}" ${isChecked ? 'checked' : ''} onchange="togglePendingItemSelect('${at.id}', this.checked)">
+                                        <div class="space-y-1 min-w-0 flex-1">
+                                            <div class="flex items-center gap-1.5 flex-wrap">
+                                                <span class="font-bold text-gray-800 text-sm">${escHtml(at.name)}</span>
+                                                ${badges}
+                                            </div>
+                                            <div class="text-[11px] text-gray-500">
+                                                ${escHtml(at.type)} (${escHtml(at.catMain)}${at.catSub ? '/' + escHtml(at.catSub) : ''}) · ${methodHtml}
+                                            </div>
+                                            ${noteHtml}
+                                        </div>
+                                    </div>
+                                    <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 ml-auto">
+                                        <input type="date" id="atExecDate_${at.id}" title="실제 출금·결제일" value="${draft.date}" onchange="updateAtExecDraft('${ym}', '${at.id}', 'date', this.value)" class="w-[132px] p-1.5 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold">
+                                        ${instSelectHtml}
+                                        <input type="text" inputmode="numeric" id="atExecAmt_${at.id}" onfocus="if(this.value==='0') { this.value=''; updateAtExecDraft('${ym}', '${at.id}', 'amountStr', ''); }" oninput="formatCommaInput(this); updateAtExecDraft('${ym}', '${at.id}', 'amountStr', this.value)" value="${draft.amountStr}" placeholder="금액 입력" class="w-28 p-1.5 bg-white border border-orange-300 rounded-xl text-xs font-bold text-right">
+                                        <button onclick="applySingleAutoTransfer('${at.id}')" class="px-3 py-1.5 btn-orange rounded-xl text-xs shadow-sm whitespace-nowrap">반영</button>
+                                    </div>
+                                </div>
+                                ${preTransferBarHtml}
+                            </div>`;
+                    }).join('')}
+                </div>` : '';
+
+            return `
+                <div class="bg-white rounded-2xl border border-orange-200 overflow-hidden shadow-sm">
+                    <div onclick="toggleAtPendingUserGroup('${escOwner}')" class="px-3.5 py-3 flex flex-wrap justify-between items-center gap-2 cursor-pointer hover:bg-orange-50/40 select-none transition">
+                        <div class="flex items-center gap-2 min-w-0 flex-wrap">
+                            <input type="checkbox" id="${chkId}" ${allGroupSel ? 'checked' : ''} onclick="event.stopPropagation()" onchange="togglePendingUserSelect('${escOwner}', this.checked)" title="${escHtml(g.owner)} 미반영 전체 선택" class="rounded accent-orange-500 shrink-0">
+                            ${getOwnerBadgeHtml(g.owner)}
+                            <span class="font-bold text-sm text-orange-900 truncate">${escHtml(g.owner)}</span>
+                            <span class="text-[11px] px-2 py-0.5 rounded-full bg-orange-50 text-orange-800 font-bold shrink-0 whitespace-nowrap">${g.items.length}건</span>
+                            ${preTargetCount > 0 ? `<span class="text-[10px] px-1.5 py-0.5 rounded ${preBadgeCls} font-bold shrink-0 whitespace-nowrap">이체완료 ${preDoneCount}건/${preTargetCount}건</span>` : ''}
+                            ${specificCount > 0 ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 font-bold shrink-0 whitespace-nowrap">특정월 ${specificCount}건</span>` : ''}
+                            ${selCount > 0 ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-orange-500 text-white font-bold shrink-0 whitespace-nowrap">${selCount}건 선택</span>` : ''}
+                        </div>
+                        <div class="flex items-center gap-2 ml-auto shrink-0">
+                            <span class="text-xs font-bold text-gray-800 whitespace-nowrap">예상 ${groupSum.toLocaleString()}원</span>
+                            <span class="text-[11px] text-orange-600 font-bold">${isOpen ? '▲' : '▼'}</span>
+                        </div>
+                    </div>
+                    ${bodyHtml}
+                </div>`;
+        }).join('');
+
+        pendingHtml = `
+            <div class="space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2 px-1">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="text-xs font-bold text-orange-900 whitespace-nowrap">미반영 목록</span>
+                        <span class="px-1.5 py-0.5 rounded-full bg-orange-100 text-orange-800 text-[10px] font-bold whitespace-nowrap">${pendingItems.length}건</span>
+                        <span class="text-[11px] text-gray-500 truncate">예상 합계 ${pendingTotalSum.toLocaleString()}원</span>
+                    </div>
+                    ${!execKeyword ? `<button type="button" onclick="toggleAllAtPendingUserGroups()" class="px-2.5 py-1 bg-white hover:bg-orange-50 border border-orange-200 text-orange-800 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0">${allPendingOpen ? '모두 접기 ▲' : '모두 펼치기 ▼'}</button>` : ''}
+                </div>
+                ${groupCardsHtml}
+            </div>`;
+    }
+
+    // ---------------------------------------------------------
+    // 2) 반영완료 목록 (1단계 접기 · 기본 접힘 · 검색 시 자동 펼침)
+    // ---------------------------------------------------------
+    let appliedHtml = '';
+    if (appliedEntries.length > 0) {
+        const appliedGroups = groupEntriesByOwner(appliedEntries, entry => entry.sortKey.user);
+        const allAppliedOpen = appliedGroups.every(g => !!atAppliedExpandedUsers[g.owner]);
+        const appliedSum = appliedEntries.reduce((s, entry) => {
+            return s + (entry.isFollowup ? entry.followup.displayAmount : entry.item.displayAmount);
+        }, 0);
+
+        const appliedGroupCardsHtml = appliedGroups.map(g => {
+            const isOpen = !!execKeyword || !!atAppliedExpandedUsers[g.owner];
+            const escOwner = g.owner.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+            const groupSum = g.items.reduce((s, entry) => {
+                return s + (entry.isFollowup ? entry.followup.displayAmount : entry.item.displayAmount);
+            }, 0);
+
+            const bodyHtml = isOpen ? `
+                <div class="border-t border-gray-200 p-2.5 sm:p-3 space-y-2 bg-gray-50/70">
+                    ${g.items.map(entry => {
+                        if (entry.isFollowup) {
+                            const f = entry.followup;
+                            const t = f.tx;
+                            const shortOrig = f.originalDate ? f.originalDate.slice(2).replace(/-/g, '.') : '';
+                            return `
+                                <div class="at-applied-card bg-white p-3 rounded-xl border border-pink-200 flex flex-wrap justify-between items-center gap-2.5 text-xs opacity-90 hover:opacity-100 transition">
+                                    <div class="space-y-1 min-w-[200px] flex-1">
+                                        <div class="flex items-center gap-1.5 flex-wrap">
+                                            <span class="px-2 py-0.5 rounded-lg bg-green-100 text-green-800 font-bold text-[10px]">반영 완료</span>
+                                            <span class="font-bold text-gray-800 text-sm">${escHtml(t.memo)}</span>
+                                            <span class="text-[10px] px-1.5 py-0.5 rounded bg-pink-100 text-pink-800 font-bold">${f.instIndex}/${f.instMonths}회차</span>
+                                            <span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 font-bold">할부 자동반영</span>
+                                        </div>
+                                        <div class="text-[11px] text-gray-500">
+                                            ${f.displayDate} · ${escHtml(t.type)} (${escHtml(t.catMain)}${t.catSub ? '/' + escHtml(t.catSub) : ''}) · ${getAtAssetLabelHtml(t.method)} · 원결제 ${shortOrig}
+                                        </div>
+                                    </div>
+                                    <div class="flex items-center gap-2.5 ml-auto text-right">
+                                        <div>
+                                            <div class="font-bold text-sm text-gray-800 whitespace-nowrap">${f.displayAmount.toLocaleString()}원</div>
+                                            <div class="text-[10px] text-gray-400 whitespace-nowrap">총 ${f.totalAmount.toLocaleString()}원</div>
+                                        </div>
+                                    </div>
+                                </div>`;
+                        }
+
+                        const { at, sched, applied, preTx, exp, displayAmount, totalAmount, instMonths } = entry.item;
+                        const b = getTypeBehavior(at.type);
+                        const isTr = (b === 'transfer' || b === 'voucher');
+                        const methodHtml = isTr ? `${getAtAssetLabelHtml(at.method)} → ${getAtAssetLabelHtml(at.targetAsset)}` : getAtAssetLabelHtml(at.method);
+                        const badges = buildAtItemBadgesHtml(at, sched, applied, exp, ym, preTx);
+                        const linkedPreTx = preTx || findLinkedPreTransferTx(applied);
+                        const preDoneHtml = linkedPreTx
+                            ? `<div class="text-[10px] text-blue-700 font-bold">사전이체 완료: ${linkedPreTx.date} · ${Number(linkedPreTx.amount).toLocaleString()}원 (${getAtAssetLabelHtml(linkedPreTx.method)} → ${getAtAssetLabelHtml(linkedPreTx.targetAsset)})</div>`
+                            : '';
+
+                        return `
+                            <div class="at-applied-card bg-white p-3 rounded-xl border border-gray-200 flex flex-wrap justify-between items-center gap-2.5 text-xs opacity-90 hover:opacity-100 transition">
+                                <div class="space-y-1 min-w-[200px] flex-1">
+                                    <div class="flex items-center gap-1.5 flex-wrap">
+                                        <span class="px-2 py-0.5 rounded-lg bg-green-100 text-green-800 font-bold text-[10px]">반영 완료</span>
+                                        <span class="font-bold text-gray-800 text-sm">${escHtml(at.name)}</span>
+                                        ${badges}
+                                    </div>
+                                    <div class="text-[11px] text-gray-500">
+                                        ${applied.date} · ${escHtml(at.type)} (${escHtml(at.catMain)}${at.catSub ? '/' + escHtml(at.catSub) : ''}) · ${methodHtml}
+                                    </div>
+                                    ${preDoneHtml}
+                                </div>
+                                <div class="flex items-center gap-2.5 ml-auto">
+                                    <div class="text-right">
+                                        <div class="font-bold text-sm text-gray-800 whitespace-nowrap">${displayAmount.toLocaleString()}원</div>
+                                        ${instMonths > 1 ? `<div class="text-[10px] text-gray-400 whitespace-nowrap">총 ${totalAmount.toLocaleString()}원</div>` : ''}
+                                    </div>
+                                    <button onclick="cancelAutoTransferApply('${applied.id}')" class="px-2.5 py-1.5 bg-white border border-red-200 hover:bg-red-50 text-red-600 rounded-xl text-[11px] font-bold whitespace-nowrap">반영 취소</button>
+                                </div>
+                            </div>`;
+                    }).join('')}
+                </div>` : '';
+
+            return `
+                <div class="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-sm">
+                    <div onclick="toggleAtAppliedUserGroup('${escOwner}')" class="at-applied-header px-3.5 py-3 flex justify-between items-center gap-2 cursor-pointer hover:bg-gray-50 select-none transition">
+                        <div class="flex items-center gap-2 min-w-0">
+                            ${getOwnerBadgeHtml(g.owner)}
+                            <span class="font-bold text-sm text-gray-800 truncate">${escHtml(g.owner)}</span>
+                            <span class="text-[11px] px-2 py-0.5 rounded-full bg-green-50 text-green-800 font-bold shrink-0 whitespace-nowrap">${g.items.length}건</span>
+                        </div>
+                        <div class="flex items-center gap-2 shrink-0">
+                            <span class="text-xs font-bold text-gray-700 whitespace-nowrap">합계 ${groupSum.toLocaleString()}원</span>
+                            <span class="text-[11px] text-gray-500 font-bold">${isOpen ? '▲' : '▼'}</span>
+                        </div>
+                    </div>
+                    ${bodyHtml}
+                </div>`;
+        }).join('');
+
+        const appliedTopBorder = pendingHtml ? 'pt-3 border-t border-orange-200' : '';
+        appliedHtml = `
+            <div class="${appliedTopBorder} space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2 px-1">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="px-2 py-0.5 rounded-lg bg-green-100 text-green-800 font-bold text-[11px] shrink-0">반영완료</span>
+                        <span class="text-xs font-bold text-gray-700 whitespace-nowrap">${appliedEntries.length}건</span>
+                        <span class="text-[11px] text-gray-500 truncate">합계 ${appliedSum.toLocaleString()}원</span>
+                    </div>
+                    ${!execKeyword ? `<button type="button" onclick="toggleAllAtAppliedUserGroups()" class="px-2.5 py-1 bg-white hover:bg-gray-50 border border-gray-200 text-gray-700 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0">${allAppliedOpen ? '모두 접기 ▲' : '모두 펼치기 ▼'}</button>` : ''}
+                </div>
+                ${appliedGroupCardsHtml}
+            </div>`;
+    }
+
+    container.innerHTML = `<div class="space-y-4">${pendingHtml}${appliedHtml}</div>`;
+
+    indeterminateUserChkIds.forEach(chkId => {
+        const el = document.getElementById(chkId);
+        if (el) el.indeterminate = true;
+    });
+}
+
+function toggleSelectAllAt(checked) {
+    const pendingItems = getDueItemsForAtMonth(atYear, atMonth).filter(x => !x.applied);
+    if (checked) {
+        pendingItems.forEach(x => atSelectedPendingIds.add(x.at.id));
+    } else {
+        atSelectedPendingIds.clear();
+    }
+    renderAtMonthlyExecutionListFromState();
+}
+
+function createPreTransferTxRecord(at, preInfo, preTransferDate, amount, ym, linkedMainTxId = '', idSuffix = '') {
+    const transferTypeName = getTypeNameByBehavior('transfer');
+    const trCatTree = db.categories[transferTypeName] || {};
+    const trMain = trCatTree['계좌이동'] ? '계좌이동' : (Object.keys(trCatTree)[0] || '계좌이동');
+    const trSubs = trCatTree[trMain] || [];
+    const trSub = trSubs.includes('생활비 이체') ? '생활비 이체' : (trSubs.includes('내 계좌 이동') ? '내 계좌 이동' : (trSubs[0] || ''));
+    const txId = 'TX_PRE_' + (idSuffix || (Date.now() + '_' + Math.floor(Math.random() * 1000)));
+
+    db.transactions.push({
+        id: txId,
+        date: preTransferDate,
+        user: at.user,
+        type: transferTypeName,
+        catMain: trMain,
+        catSub: trSub,
+        method: preInfo.fromId,
+        targetAsset: preInfo.targetId,
+        memo: `[사전이체] ${at.name}`,
+        amount,
+        installmentMonths: 1,
+        includeInExpense: false,
+        isPreTransfer: true,
+        preTransferAutoId: at.id,
+        preTransferYM: ym,
+        preTransferForName: at.name,
+        linkedAutoMainTxId: linkedMainTxId
+    });
+    return txId;
+}
+
+// 사전이체 미니 팝업 (이체일·이체금액 별도 입력 + 천원/만원 올림 빠른 버튼)
+function openPreTransferModal(atId) {
+    const at = db.autoTransfers.find(a => a.id === atId);
+    if (!at) return;
+    const preInfo = getPreTransferInfoForAt(at);
+    if (!preInfo) return alert('사전 계좌이동 설정을 확인해 주세요.');
+
+    const ym = formatYM(atYear, atMonth);
+    if (findAppliedTxForAutoItem(atId, ym)) return alert('이미 본 내역까지 반영 완료된 항목입니다.');
+    if (findPreTransferTxForAutoItem(atId, ym)) return alert('이미 이번 달 사전이체가 반영된 항목입니다.');
+
+    const { preTransferDate, amount } = resolveExecInputValues(at, ym);
+    const defaultDate = preTransferDate || formatYMD(new Date());
+    const baseAmt = amount > 0 ? amount : 0;
+
+    openCustomModal(`
+        <div class="flex justify-between items-start gap-2 border-b border-blue-100 pb-3">
+            <div>
+                <h3 class="title-font text-lg text-blue-900">사전 계좌이동 반영</h3>
+                <p class="text-xs text-gray-600 mt-0.5"><b>${escHtml(at.name)}</b> (${atYear}년 ${atMonth}월)</p>
+            </div>
+            <button type="button" onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600">닫기</button>
+        </div>
+
+        <div class="bg-blue-50/70 p-3 rounded-xl border border-blue-100 text-xs space-y-1">
+            <div class="text-blue-900 font-bold">${getAtAssetLabelHtml(preInfo.fromId)} → ${getAtAssetLabelHtml(preInfo.targetId)}</div>
+            <div class="text-[11px] text-gray-500">
+                ${baseAmt > 0 ? `출금 예정 금액: <b class="text-gray-700">${baseAmt.toLocaleString()}원</b> (더 넉넉하게 이체할 경우 아래에서 수정)` : '출금 예정 금액 미입력 · 실제 이체한 금액을 입력해 주세요.'}
+            </div>
+        </div>
+
+        <div class="space-y-3 text-xs pt-1">
+            <div>
+                <label class="block font-bold text-gray-600 mb-1">실제 이체일</label>
+                <div class="flex items-center gap-2">
+                    <input type="date" id="atPreModalDate" value="${defaultDate}" class="flex-1 p-2 border border-gray-300 rounded-xl font-bold">
+                    <button type="button" onclick="setPreTransferModalToday()" class="px-3 py-2 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 rounded-xl font-bold whitespace-nowrap">오늘</button>
+                </div>
+            </div>
+            <div>
+                <label class="block font-bold text-gray-600 mb-1">사전이체 금액 (원)</label>
+                <div class="relative">
+                    <input type="text" inputmode="numeric" id="atPreModalAmt" oninput="formatCommaInput(this)" value="${baseAmt > 0 ? formatNumberToInput(baseAmt) : ''}" placeholder="이체한 금액 입력" class="w-full p-2.5 pr-8 border border-blue-300 rounded-xl text-sm font-bold text-right focus:outline-none">
+                    <button type="button" onclick="clearNumericInput('atPreModalAmt')" title="금액 지우기" class="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 text-xs font-bold">×</button>
+                </div>
+                <div class="flex flex-wrap gap-1.5 mt-2">
+                    <button type="button" onclick="roundUpPreTransferModalAmt(1000)" class="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 rounded-lg text-[11px] font-bold">천원 올림</button>
+                    <button type="button" onclick="roundUpPreTransferModalAmt(10000)" class="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-800 rounded-lg text-[11px] font-bold">만원 올림</button>
+                    ${baseAmt > 0 ? `<button type="button" onclick="setPreTransferModalAmt(${baseAmt})" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-[11px] font-bold">원래 금액 (${baseAmt.toLocaleString()}원)</button>` : ''}
+                </div>
+            </div>
+        </div>
+
+        <p class="text-[11px] text-gray-400">확인 시 계좌이동 1건만 가계부에 즉시 기록되며, 실제 출금일에 <b>[반영]</b>을 누르면 본 출금 내역과 자동 연결됩니다.</p>
+
+        <div class="flex justify-end gap-2 pt-2 border-t border-gray-100">
+            <button type="button" onclick="closeCustomModal()" class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs">취소</button>
+            <button type="button" onclick="confirmPreTransferModal('${at.id}')" class="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white font-bold rounded-xl text-xs shadow-sm">이체 반영 확정</button>
+        </div>`);
+}
+
+function setPreTransferModalToday() {
+    const el = document.getElementById('atPreModalDate');
+    if (el) el.value = formatYMD(new Date());
+}
+
+function roundUpPreTransferModalAmt(unit) {
+    const inp = document.getElementById('atPreModalAmt');
+    if (!inp) return;
+    const cur = parseCommaNumber(inp.value);
+    if (cur <= 0) {
+        inp.focus();
+        return;
+    }
+    const rounded = Math.ceil(cur / unit) * unit;
+    inp.value = formatNumberToInput(rounded);
+    inp.focus();
+}
+
+function setPreTransferModalAmt(val) {
+    const inp = document.getElementById('atPreModalAmt');
+    if (!inp) return;
+    inp.value = formatNumberToInput(val);
+    inp.focus();
+}
+
+function confirmPreTransferModal(atId) {
+    const at = db.autoTransfers.find(a => a.id === atId);
+    if (!at) return;
+    const preInfo = getPreTransferInfoForAt(at);
+    if (!preInfo) return alert('사전 계좌이동 설정을 확인해 주세요.');
+
+    const ym = formatYM(atYear, atMonth);
+    if (findAppliedTxForAutoItem(atId, ym)) {
+        closeCustomModal();
+        return alert('이미 본 내역까지 반영 완료된 항목입니다.');
+    }
+    if (findPreTransferTxForAutoItem(atId, ym)) {
+        closeCustomModal();
+        return alert('이미 이번 달 사전이체가 반영된 항목입니다.');
+    }
+
+    const preDate = document.getElementById('atPreModalDate')?.value || '';
+    const preAmt = parseCommaNumber(document.getElementById('atPreModalAmt')?.value);
+    if (!preDate) return alert('실제 이체일을 확인해 주세요.');
+    if (preAmt <= 0) return alert('사전이체 금액을 1원 이상 입력해 주세요.');
+
+    createPreTransferTxRecord(at, preInfo, preDate, preAmt, ym, '');
+    atPendingExpandedUsers[at.user] = true;
+    closeCustomModal();
+    saveDb();
+}
+
+// 출금 전 선반영한 사전 계좌이동만 단독 취소
+function cancelPreTransferOnly(txId) {
+    const preTx = db.transactions.find(t => t.id === txId);
+    if (!preTx) return;
+    const msg = `'${preTx.memo}' (${preTx.date} · ${Number(preTx.amount).toLocaleString()}원) 사전이체 기록을 취소하고 가계부에서 삭제하시겠습니까?`;
+    if (!confirm(msg)) return;
+    db.transactions = db.transactions.filter(t => t.id !== txId);
+    db.transactions.forEach(t => {
+        if (t.linkedPreTransferTxId === txId) t.linkedPreTransferTxId = '';
+    });
+    saveDb();
+}
+
+function pushAutoTransferToTransactions(at, date, amount, ym, overrideInstMonths, preTransferDate) {
+    const b = getTypeBehavior(at.type);
+    const isTr = (b === 'transfer' || b === 'voucher');
+    const asset = findAsset(at.method);
+    const isCredit = (b === 'expense' && asset && asset.type === '신용카드');
+    const instVal = isCredit
+        ? (Number(overrideInstMonths) || Number(at.installmentMonths) || 1)
+        : 1;
+
+    const suffix = Date.now() + '_' + Math.floor(Math.random() * 1000);
+    const mainTxId = 'TX_AT_' + suffix;
+    let linkedPreTxId = '';
+
+    const existingPreTx = findPreTransferTxForAutoItem(at.id, ym);
+    if (existingPreTx) {
+        // 이미 사전이체를 먼저 반영해 둔 경우 중복 생성하지 않고 본 내역과 연결
+        linkedPreTxId = existingPreTx.id;
+        existingPreTx.linkedAutoMainTxId = mainTxId;
+    } else {
+        const preInfo = getPreTransferInfoForAt(at);
+        if (preInfo) {
+            linkedPreTxId = createPreTransferTxRecord(at, preInfo, preTransferDate || date, amount, ym, mainTxId, suffix);
+        }
+    }
+
+    db.transactions.push({
+        id: mainTxId,
+        date,
+        user: at.user,
+        type: at.type,
+        catMain: at.catMain,
+        catSub: at.catSub || '',
+        method: resolveToAssetId(at.method),
+        targetAsset: isTr ? resolveToAssetId(at.targetAsset) : '',
+        memo: at.name,
+        amount,
+        installmentMonths: instVal,
+        includeInExpense: isTr ? !!at.includeInExpense : false,
+        fromAutoTransfer: true,
+        autoTransferId: at.id,
+        autoTransferYM: ym,
+        linkedPreTransferTxId: linkedPreTxId
+    });
+}
+
+function resolveExecInputValues(at, ym) {
+    const sched = getScheduledDateForAutoItem(at, atYear, atMonth);
+    const exp = getExpectedAmountForAutoItem(at, atYear, atMonth);
+    const preTx = findPreTransferTxForAutoItem(at.id, ym);
+    const draft = getAtDraftValues(at, sched, exp, ym, preTx);
+
+    const dateEl = document.getElementById('atExecDate_' + at.id);
+    const amtEl = document.getElementById('atExecAmt_' + at.id);
+    const instEl = document.getElementById('atExecInst_' + at.id);
+
+    const date = dateEl ? dateEl.value : draft.date;
+    const preTransferDate = draft.preTransferDate;
+    const amount = amtEl ? parseCommaNumber(amtEl.value) : parseCommaNumber(draft.amountStr);
+    const instMonths = instEl ? Number(instEl.value) : draft.instMonths;
+
+    return { date, preTransferDate, amount, instMonths };
+}
+
+function applySingleAutoTransfer(atId) {
+    const at = db.autoTransfers.find(a => a.id === atId);
+    if (!at) return;
+    const ym = formatYM(atYear, atMonth);
+    if (findAppliedTxForAutoItem(atId, ym)) return alert('이미 이번 달에 반영된 항목입니다.');
+
+    const { date, preTransferDate, amount, instMonths } = resolveExecInputValues(at, ym);
+
+    if (!date) return alert('반영할 날짜를 확인해 주세요.');
+    if (amount <= 0) return alert('금액을 1원 이상 입력해 주세요.');
+
+    pushAutoTransferToTransactions(at, date, amount, ym, instMonths, preTransferDate);
+    atSelectedPendingIds.delete(atId);
+    delete atExecDrafts[getAtDraftKey(ym, atId)];
+    saveDb();
+}
+
+function applySelectedAutoTransfers() {
+    if (atSelectedPendingIds.size === 0) return alert('일괄 반영할 항목을 먼저 체크해 주세요.');
+
+    const ym = formatYM(atYear, atMonth);
+    let appliedCount = 0;
+    const skippedNames = [];
+
+    Array.from(atSelectedPendingIds).forEach(atId => {
+        const at = db.autoTransfers.find(a => a.id === atId);
+        if (!at || !isAutoItemDueInMonth(at, atYear, atMonth) || !matchesGlobalUser(at.user)) {
+            atSelectedPendingIds.delete(atId);
+            return;
+        }
+        if (findAppliedTxForAutoItem(atId, ym)) {
+            atSelectedPendingIds.delete(atId);
+            return;
+        }
+
+        const { date, preTransferDate, amount, instMonths } = resolveExecInputValues(at, ym);
+        if (!date || amount <= 0) {
+            skippedNames.push(at.name);
+            return;
+        }
+
+        pushAutoTransferToTransactions(at, date, amount, ym, instMonths, preTransferDate);
+        atSelectedPendingIds.delete(atId);
+        delete atExecDrafts[getAtDraftKey(ym, atId)];
+        appliedCount++;
+    });
+
+    if (appliedCount > 0) saveDb();
+    if (skippedNames.length > 0) {
+        if (appliedCount > 0) {
+            alert(`${appliedCount}건 반영 완료.\n금액이 비어 있는 항목(${skippedNames.join(', ')})은 건너뛰었습니다.`);
+        } else {
+            alert(`금액이 비어 있는 항목(${skippedNames.join(', ')})은 해당 사용자를 펼쳐 금액을 입력한 뒤 반영해 주세요.`);
+        }
+    }
+}
+
+function cancelAutoTransferApply(txId) {
+    const tx = db.transactions.find(t => t.id === txId);
+    if (!tx) return;
+    const preTx = findLinkedPreTransferTx(tx);
+    const months = Number(tx.installmentMonths) || 1;
+    let msg = months > 1
+        ? `'${tx.memo}' (${months}개월 할부 · 총 ${Number(tx.amount).toLocaleString()}원) 반영을 취소하고 가계부 내역에서 모든 할부 회차를 삭제하시겠습니까?`
+        : `'${tx.memo}' (${Number(tx.amount).toLocaleString()}원) 반영을 취소하고 가계부 내역에서 삭제하시겠습니까?`;
+    if (preTx) {
+        msg += `\n\n(연동된 사전 계좌이동 '${preTx.memo}' 내역도 함께 삭제됩니다.)`;
+    }
+    if (!confirm(msg)) return;
+    db.transactions = db.transactions.filter(t =>
+        t.id !== txId &&
+        (!preTx || t.id !== preTx.id) &&
+        t.linkedAutoMainTxId !== txId
+    );
+    db.cardEvents = db.cardEvents.filter(e => e.txId !== txId);
+    saveDb();
+}
+
+// =========================================================
+// 정기 항목 등록 · 수정 · 검색 관리 (복제 버튼 제거)
+// =========================================================
+function openAtFormFromHeader() {
+    const secBody = document.getElementById('atMasterSectionBody');
+    if (secBody && secBody.classList.contains('hidden')) {
+        openCollapsibleSection('atMasterSectionBody', 'atMasterCollapseBtn', '접기 ▲');
+        toggleAtForm(true);
+    } else {
+        toggleAtForm();
+    }
+}
+
+function toggleAtForm(forceState) {
+    atFormOpen = (typeof forceState === 'boolean') ? forceState : !atFormOpen;
+    const wrap = document.getElementById('atFormCollapse');
+    const btn = document.getElementById('atToggleFormBtn');
+    if (wrap) wrap.classList.toggle('hidden', !atFormOpen);
+    if (btn) btn.textContent = atFormOpen ? '등록 폼 접기 ▲' : '+ 새 정기 항목';
+    if (atFormOpen) syncAtFormOptions();
+}
+
+function initAtFormMonthButtons() {
+    const wrap = document.getElementById('atSpecificMonthsGrid');
+    if (!wrap || wrap.children.length > 0) return;
+    let html = '';
+    for (let m = 1; m <= 12; m++) {
+        html += `<button type="button" onclick="toggleAtSpecificMonth(${m})" id="atMonthBtn_${m}" class="py-1.5 rounded-lg text-xs font-bold border border-gray-200 bg-white text-gray-600 transition">${m}월</button>`;
+    }
+    wrap.innerHTML = html;
+
+    const fillDaySelect = (selId, defaultVal) => {
+        const sel = document.getElementById(selId);
+        if (sel && sel.children.length === 0) {
+            for (let d = 1; d <= 31; d++) {
+                const opt = document.createElement('option');
+                opt.value = d;
+                opt.textContent = d === 31 ? '31일 (말일)' : `${d}일`;
+                sel.appendChild(opt);
+            }
+            sel.value = defaultVal;
+        }
+    };
+    fillDaySelect('atDayOfMonth', 25);
+    fillDaySelect('atPreTransferDay', 20);
+
+    const instSel = document.getElementById('atInstallmentMonths');
+    if (instSel && instSel.children.length === 0) {
+        for (let m = 2; m <= 36; m++) {
+            const opt = document.createElement('option');
+            opt.value = m; opt.textContent = `${m}개월`;
+            if (m === 3) opt.selected = true;
+            instSel.appendChild(opt);
+        }
+    }
+}
+
+function toggleAtInstallmentMonths(checked) {
+    const box = document.getElementById('atInstallmentMonthsBox');
+    if (box) box.classList.toggle('hidden', !checked);
+}
+
+function toggleAtPreTransferFields(checked) {
+    const box = document.getElementById('atPreTransferBox');
+    if (box) box.classList.toggle('hidden', !checked);
+    updateAtPreTransferPreview();
+}
+
+function updateAtPreTransferOptions(keepSelection = true) {
+    const wrap = document.getElementById('atPreTransferWrap');
+    const chk = document.getElementById('atUsePreTransfer');
+    const fromSel = document.getElementById('atPreTransferFrom');
+    if (!wrap || !fromSel) return;
+
+    const type = document.getElementById('atType')?.value || '';
+    const behavior = getTypeBehavior(type);
+    const isTr = (behavior === 'transfer' || behavior === 'voucher');
+    const selectedUser = document.getElementById('atUser')?.value || '';
+    const curMethodId = isTr
+        ? (document.getElementById('atFromAccount')?.value || '')
+        : (document.getElementById('atMethod')?.value || '');
+
+    const targetId = resolvePreTransferTargetId(type, curMethodId);
+    if (!targetId) {
+        wrap.classList.add('hidden');
+        if (chk) chk.checked = false;
+        toggleAtPreTransferFields(false);
+        return;
+    }
+
+    wrap.classList.remove('hidden');
+    const prevFrom = fromSel.value;
+    const editId = document.getElementById('editAtId')?.value || '';
+    const editingAt = editId ? (db.autoTransfers || []).find(a => a.id === editId) : null;
+    const allowPreIds = editingAt && editingAt.preTransferFrom ? [resolveToAssetId(editingAt.preTransferFrom)] : [];
+    const banksNoV = db.assets.filter(a => a.group === 'bank' && a.type !== '실물자산' && a.type !== '선불·상품권' && a.type !== '현금');
+    const minus = db.assets.filter(a => a.group === 'debt' && a.type === '마이너스통장');
+    const rawCandidates = (typeof filterAssetsForSelect === 'function')
+        ? filterAssetsForSelect([...banksNoV, ...minus], allowPreIds)
+        : [...banksNoV, ...minus];
+    const candidates = sortAssetsForUser(rawCandidates, selectedUser);
+
+    fromSel.innerHTML = candidates.map(a => `<option value="${escHtml(a.id)}">${escHtml(getAssetOptionText(a))}</option>`).join('') || '<option value="">원천 계좌 없음</option>';
+    if (keepSelection && prevFrom && candidates.some(a => a.id === prevFrom)) {
+        fromSel.value = prevFrom;
+    } else {
+        const diffFirst = candidates.find(a => a.id !== targetId);
+        if (diffFirst) fromSel.value = diffFirst.id;
+    }
+
+    toggleAtPreTransferFields(!!(chk && chk.checked));
+}
+
+function updateAtPreTransferPreview() {
+    const hintEl = document.getElementById('atPreTransferRouteHint');
+    if (!hintEl) return;
+
+    const type = document.getElementById('atType')?.value || '';
+    const behavior = getTypeBehavior(type);
+    const isTr = (behavior === 'transfer' || behavior === 'voucher');
+    const curMethodId = isTr
+        ? (document.getElementById('atFromAccount')?.value || '')
+        : (document.getElementById('atMethod')?.value || '');
+    const targetId = resolvePreTransferTargetId(type, curMethodId);
+    const fromId = document.getElementById('atPreTransferFrom')?.value || '';
+
+    if (!targetId || !fromId) {
+        hintEl.innerHTML = '<span class="text-gray-400">원천 계좌와 출금 계좌를 선택해 주세요.</span>';
+        return;
+    }
+    if (fromId === targetId) {
+        hintEl.innerHTML = '<span class="text-rose-600 font-bold">원천 계좌와 출금 계좌가 같습니다. 돈을 보낼 다른 통장을 선택해 주세요.</span>';
+        return;
+    }
+
+    const mAsset = findAsset(curMethodId);
+    if (isTr) {
+        const toId = document.getElementById('atToAccount')?.value || '';
+        hintEl.innerHTML = `흐름: <b>${getAtAssetLabelHtml(fromId)}</b> → <b>${getAtAssetLabelHtml(targetId)}</b> → ${getAtAssetLabelHtml(toId)} <span class="text-gray-500">(사전이체 먼저 반영 또는 출금일 일괄 반영 가능)</span>`;
+    } else if (mAsset && mAsset.type === '체크카드') {
+        hintEl.innerHTML = `체크카드 연결계좌 자동 매칭: <b>${getAtAssetLabelHtml(fromId)}</b> → <b>${getAtAssetLabelHtml(targetId)}</b> → ${escHtml(mAsset.name)} 결제`;
+    } else {
+        hintEl.innerHTML = `흐름: <b>${getAtAssetLabelHtml(fromId)}</b> → <b>${getAtAssetLabelHtml(targetId)}</b> → 지출 출금 <span class="text-gray-500">(사전이체 먼저 반영 또는 출금일 일괄 반영 가능)</span>`;
+    }
+}
+
+function onAtTransferAccountChange() {
+    updateAtPreTransferOptions(true);
+}
+
+function toggleAtSpecificMonth(m) {
+    if (atSelectedMonths.includes(m)) atSelectedMonths = atSelectedMonths.filter(x => x !== m);
+    else atSelectedMonths.push(m);
+    atSelectedMonths.sort((a, b) => a - b);
+    renderAtSpecificMonthButtons();
+}
+
+function renderAtSpecificMonthButtons() {
+    for (let m = 1; m <= 12; m++) {
+        const btn = document.getElementById('atMonthBtn_' + m);
+        if (!btn) continue;
+        const active = atSelectedMonths.includes(m);
+        btn.className = active
+            ? 'py-1.5 rounded-lg text-xs font-bold border border-orange-400 bg-orange-400 text-white shadow-sm transition'
+            : 'py-1.5 rounded-lg text-xs font-bold border border-gray-200 bg-white text-gray-600 hover:bg-orange-50 transition';
+    }
+}
+
+function onAtCycleTypeChange() {
+    const isSpec = document.getElementById('atCycleType').value === 'specific';
+    document.getElementById('atSpecificMonthsWrap').classList.toggle('hidden', !isSpec);
+    if (isSpec) {
+        const daySel = document.getElementById('atDayOfMonth');
+        if (daySel) daySel.value = '1';
+    }
+    renderAtSpecificMonthButtons();
+}
+
+function onAtAmountTypeChange() {
+    const isVar = document.getElementById('atAmountType').value === 'variable';
+    document.getElementById('atFixedAmountWrap').classList.toggle('hidden', isVar);
+    document.getElementById('atVariableHintBox').classList.toggle('hidden', !isVar);
+}
+
+function onAtUserChange() {
+    onAtTypeChange(true);
+}
+
+function syncAtFormOptions() {
+    initAtFormMonthButtons();
+    const isEditing = !!document.getElementById('editAtId').value;
+    const userSel = document.getElementById('atUser');
+    const typeSel = document.getElementById('atType');
+    if (!userSel || !typeSel) return;
+
+    const prevUser = userSel.value, prevType = typeSel.value;
+    userSel.innerHTML = db.users.map(u => `<option value="${escHtml(u)}">${escHtml(u)}</option>`).join('');
+    if (!isEditing) userSel.value = db.users.includes(db.config.defaultUser) ? db.config.defaultUser : db.users[0];
+    else if (db.users.includes(prevUser)) userSel.value = prevUser;
+
+    typeSel.innerHTML = db.txTypes.map(t => `<option value="${escHtml(t.name)}">${escHtml(t.name)}</option>`).join('');
+    if (!isEditing) {
+        typeSel.value = db.txTypes.some(t => t.name === db.config.defaultType) ? db.config.defaultType : (db.txTypes[0]?.name || '');
+        if (!document.getElementById('atStartYM').value) {
+            document.getElementById('atStartYM').value = formatYM(atYear, atMonth);
+        }
+    } else if (db.txTypes.some(t => t.name === prevType)) {
+        typeSel.value = prevType;
+    }
+    onAtTypeChange(isEditing);
+}
+
+function onAtTypeChange(keepSelection = false) {
+    const type = document.getElementById('atType').value;
+    const selectedUser = document.getElementById('atUser').value;
+    const behavior = getTypeBehavior(type);
+    const prevMain = document.getElementById('atCatMain').value;
+    const prevSub = document.getElementById('atCatSub').value;
+
+    const mainSel = document.getElementById('atCatMain');
+    const mains = Object.keys(db.categories[type] || {});
+    mainSel.innerHTML = mains.length ? mains.map(m => `<option value="${escHtml(m)}">${escHtml(m)}</option>`).join('') : '<option value="">카테고리 없음</option>';
+    if (keepSelection && mains.includes(prevMain)) mainSel.value = prevMain;
+    else if (!keepSelection && mains.includes('주거·공과금')) mainSel.value = '주거·공과금';
+    else if (!keepSelection && mains.includes('고정비')) mainSel.value = '고정비';
+    updateAtSubCategories(keepSelection ? prevSub : '');
+
+    const isTr = (behavior === 'transfer' || behavior === 'voucher');
+    const isExp = (behavior === 'expense');
+    document.getElementById('atMethodSingleWrap').classList.toggle('hidden', isTr);
+    document.getElementById('atMethodTransferWrap').classList.toggle('hidden', !isTr);
+
+    const incWrap = document.getElementById('atIncludeExpenseWrap');
+    if (incWrap) incWrap.classList.toggle('hidden', !isTr);
+
+    const banksAll = db.assets.filter(a => a.group === 'bank' && a.type !== '실물자산');
+    const banksNoV = banksAll.filter(a => a.type !== '선불·상품권');
+    const vouchers = banksAll.filter(a => a.type === '선불·상품권');
+    const cards = db.assets.filter(a => a.group === 'card');
+    const minus = db.assets.filter(a => a.group === 'debt' && a.type === '마이너스통장');
+    const generalLoans = db.assets.filter(a => a.group === 'debt' && a.type === '일반대출');
+
+    const editId = document.getElementById('editAtId')?.value || '';
+    const editingAt = editId ? (db.autoTransfers || []).find(a => a.id === editId) : null;
+    const allowMethodIds = editingAt && editingAt.method ? [resolveToAssetId(editingAt.method)] : [];
+    const allowTargetIds = editingAt && editingAt.targetAsset ? [resolveToAssetId(editingAt.targetAsset)] : [];
+    const filterSel = (arr, allow) => (typeof filterAssetsForSelect === 'function') ? filterAssetsForSelect(arr, allow) : arr;
+
+    if (isTr) {
+        const fromSel = document.getElementById('atFromAccount');
+        const toSel = document.getElementById('atToAccount');
+        const prevFrom = fromSel.value, prevTo = toSel.value;
+        const fromList = sortAssetsForUser(filterSel([...banksNoV, ...minus], allowMethodIds), selectedUser);
+        const toList = sortAssetsForUser(filterSel((behavior === 'voucher') ? vouchers : [...banksNoV, ...minus, ...generalLoans], allowTargetIds), selectedUser);
+        fromSel.innerHTML = fromList.map(a => `<option value="${escHtml(a.id)}">${escHtml(getAssetOptionText(a))}</option>`).join('') || '<option value="">계좌 없음</option>';
+        toSel.innerHTML = toList.map(a => `<option value="${escHtml(a.id)}">${escHtml(getAssetOptionText(a))}</option>`).join('') || '<option value="">자산 없음</option>';
+        if (keepSelection && fromList.some(a => a.id === prevFrom)) fromSel.value = prevFrom;
+        if (keepSelection && toList.some(a => a.id === prevTo)) toSel.value = prevTo;
+
+        const instWrap = document.getElementById('atInstallmentWrap');
+        const instChk = document.getElementById('atIsInstallment');
+        if (instWrap) instWrap.classList.add('hidden');
+        if (instChk) instChk.checked = false;
+        toggleAtInstallmentMonths(false);
+        updateAtPreTransferOptions(keepSelection);
+    } else {
+        const mSel = document.getElementById('atMethod');
+        const prevM = mSel.value;
+        document.getElementById('atMethodLabel').textContent = isExp ? '결제수단' : '입금 계좌';
+        const list = sortAssetsForUser(filterSel(isExp ? [...cards, ...banksAll, ...minus] : [...banksAll, ...minus], allowMethodIds), selectedUser);
+        mSel.innerHTML = list.map(a => `<option value="${escHtml(a.id)}">${escHtml(getAssetOptionText(a))}</option>`).join('') || '<option value="">자산 없음</option>';
+        if (keepSelection && list.some(a => a.id === prevM)) mSel.value = prevM;
+        onAtMethodChange();
+    }
+}
+
+function updateAtSubCategories(preselect = '') {
+    const type = document.getElementById('atType').value;
+    const main = document.getElementById('atCatMain').value;
+    const subSel = document.getElementById('atCatSub');
+    const subs = (db.categories[type] && db.categories[type][main]) || [];
+    subSel.innerHTML = '<option value="">(선택 안 함)</option>' + subs.map(s => `<option value="${escHtml(s)}">${escHtml(s)}</option>`).join('');
+    if (preselect && subs.includes(preselect)) subSel.value = preselect;
+}
+
+function onAtMethodChange() {
+    const isExp = getTypeBehavior(document.getElementById('atType').value) === 'expense';
+    const asset = findAsset(document.getElementById('atMethod').value);
+    const isCredit = isExp && asset && asset.type === '신용카드';
+    const wrap = document.getElementById('atInstallmentWrap');
+    const chk = document.getElementById('atIsInstallment');
+    if (wrap) wrap.classList.toggle('hidden', !isCredit);
+    if (!isCredit) {
+        if (chk) chk.checked = false;
+        toggleAtInstallmentMonths(false);
+    }
+    updateAtPreTransferOptions(true);
+}
+
+function handleAtSubmit(e) {
+    e.preventDefault();
+    const editId = document.getElementById('editAtId').value;
+    const name = document.getElementById('atName').value.trim();
+    const user = document.getElementById('atUser').value;
+    const type = document.getElementById('atType').value;
+    const behavior = getTypeBehavior(type);
+    const catMain = document.getElementById('atCatMain').value;
+    const catSub = document.getElementById('atCatSub').value;
+    const cycleType = document.getElementById('atCycleType').value;
+    const dayOfMonth = Number(document.getElementById('atDayOfMonth').value) || 1;
+    const shiftBusinessDay = document.getElementById('atShiftBusinessDay').checked;
+    const amountType = document.getElementById('atAmountType').value;
+    const amount = amountType === 'fixed' ? parseCommaNumber(document.getElementById('atAmount').value) : 0;
+    const note = (document.getElementById('atNote')?.value || '').trim();
+    const startYM = document.getElementById('atStartYM').value || formatYM(atYear, atMonth);
+    const endYM = document.getElementById('atEndYM').value || '';
+
+    if (!name) return alert('항목 이름을 입력해 주세요.');
+    if (cycleType === 'specific' && atSelectedMonths.length === 0) return alert('납부할 특정 월을 1개 이상 선택해 주세요.');
+    if (amountType === 'fixed' && amount <= 0) return alert('고정 금액은 1원 이상 입력해 주세요.');
+    if (endYM && endYM < startYM) return alert('종료월은 시작월보다 같거나 이후여야 합니다.');
+
+    const isTr = (behavior === 'transfer' || behavior === 'voucher');
+    const includeInExpense = isTr ? !!document.getElementById('atIncludeInExpense')?.checked : false;
+    let method = '', targetAsset = '', installmentMonths = 1;
+    if (isTr) {
+        method = document.getElementById('atFromAccount').value;
+        targetAsset = document.getElementById('atToAccount').value;
+        if (!method || !targetAsset || method === targetAsset) return alert('출금 계좌와 입금 자산을 서로 다르게 선택해 주세요.');
+    } else {
+        method = document.getElementById('atMethod').value;
+        if (!method) return alert('결제수단 또는 계좌를 선택해 주세요.');
+        const asset = findAsset(method);
+        const isInstChecked = !!document.getElementById('atIsInstallment')?.checked;
+        if (behavior === 'expense' && asset && asset.type === '신용카드' && isInstChecked) {
+            installmentMonths = Number(document.getElementById('atInstallmentMonths').value) || 2;
+        }
+    }
+
+    const preTargetId = resolvePreTransferTargetId(type, method);
+    const usePreTransfer = !!(preTargetId && document.getElementById('atUsePreTransfer')?.checked);
+    let preTransferFrom = '', preTransferDay = 20;
+    if (usePreTransfer) {
+        preTransferFrom = document.getElementById('atPreTransferFrom')?.value || '';
+        preTransferDay = Number(document.getElementById('atPreTransferDay')?.value) || 20;
+        if (!preTransferFrom) return alert('사전 계좌이동 원천 계좌를 선택해 주세요.');
+        if (preTransferFrom === preTargetId) return alert('사전 계좌이동 원천 계좌와 출금 계좌는 서로 다르게 선택해 주세요.');
+    }
+
+    const payload = {
+        id: editId || ('AT_' + Date.now()),
+        name, user, type, catMain, catSub, method, targetAsset, installmentMonths,
+        includeInExpense,
+        usePreTransfer, preTransferFrom, preTransferDay,
+        note,
+        cycleType, months: cycleType === 'specific' ? [...atSelectedMonths] : [],
+        dayOfMonth, shiftBusinessDay, amountType, amount, startYM, endYM,
+        active: true
+    };
+
+    if (editId) {
+        const idx = db.autoTransfers.findIndex(a => a.id === editId);
+        if (idx > -1) {
+            payload.active = db.autoTransfers[idx].active !== false;
+            db.autoTransfers[idx] = payload;
+        }
+        db.transactions.forEach(t => {
+            if (t.autoTransferId === editId) {
+                t.includeInExpense = includeInExpense;
+            }
+        });
+        clearAtDraftsForItem(editId);
+    } else {
+        db.autoTransfers.push(payload);
+    }
+
+    atMasterExpandedUsers[user] = true;
+    resetAtForm();
+    toggleAtForm(false);
+    saveDb();
+}
+
+function startEditAt(id) {
+    const at = db.autoTransfers.find(a => a.id === id);
+    if (!at) return;
+    openCollapsibleSection('atMasterSectionBody', 'atMasterCollapseBtn', '접기 ▲');
+    toggleAtForm(true);
+
+    document.getElementById('editAtId').value = at.id;
+    document.getElementById('atFormTitle').textContent = `[${at.name}] 정기 항목 수정 중`;
+    document.getElementById('atSubmitBtn').textContent = '수정 내용 저장';
+    document.getElementById('atCancelEditBtn').classList.remove('hidden');
+
+    document.getElementById('atName').value = at.name;
+    document.getElementById('atUser').value = at.user;
+    document.getElementById('atType').value = at.type;
+    onAtTypeChange(false);
+    document.getElementById('atCatMain').value = at.catMain;
+    updateAtSubCategories(at.catSub);
+
+    const b = getTypeBehavior(at.type);
+    const incChk = document.getElementById('atIncludeInExpense');
+    if (b === 'transfer' || b === 'voucher') {
+        document.getElementById('atFromAccount').value = resolveToAssetId(at.method);
+        document.getElementById('atToAccount').value = resolveToAssetId(at.targetAsset);
+        if (incChk) incChk.checked = !!at.includeInExpense;
+        updateAtPreTransferOptions(false);
+    } else {
+        if (incChk) incChk.checked = false;
+        document.getElementById('atMethod').value = resolveToAssetId(at.method);
+        onAtMethodChange();
+        const months = Number(at.installmentMonths) || 1;
+        const isInst = months > 1;
+        const instChk = document.getElementById('atIsInstallment');
+        if (instChk) instChk.checked = isInst;
+        toggleAtInstallmentMonths(isInst);
+        if (isInst) document.getElementById('atInstallmentMonths').value = months;
+    }
+
+    const preChk = document.getElementById('atUsePreTransfer');
+    const preFromSel = document.getElementById('atPreTransferFrom');
+    const preDaySel = document.getElementById('atPreTransferDay');
+    const hasPre = !!at.usePreTransfer && !!resolvePreTransferTargetId(at.type, at.method);
+    if (preChk) preChk.checked = hasPre;
+    if (preFromSel && at.preTransferFrom) preFromSel.value = resolveToAssetId(at.preTransferFrom);
+    if (preDaySel) preDaySel.value = String(at.preTransferDay || 20);
+    toggleAtPreTransferFields(hasPre);
+
+    document.getElementById('atCycleType').value = at.cycleType || 'monthly';
+    atSelectedMonths = Array.isArray(at.months) ? [...at.months] : [];
+    onAtCycleTypeChange();
+    document.getElementById('atDayOfMonth').value = at.dayOfMonth || 25;
+    document.getElementById('atShiftBusinessDay').checked = !!at.shiftBusinessDay;
+    document.getElementById('atAmountType').value = at.amountType || 'fixed';
+    onAtAmountTypeChange();
+    document.getElementById('atAmount').value = formatNumberToInput(at.amount);
+    if (document.getElementById('atNote')) document.getElementById('atNote').value = at.note || '';
+    document.getElementById('atStartYM').value = at.startYM || formatYM(atYear, atMonth);
+    document.getElementById('atEndYM').value = at.endYM || '';
+
+    const formWrap = document.getElementById('atFormCollapse');
+    if (formWrap) formWrap.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function resetAtForm() {
+    document.getElementById('editAtId').value = '';
+    document.getElementById('atFormTitle').textContent = '새 정기 항목 등록';
+    document.getElementById('atSubmitBtn').textContent = '정기 항목 저장';
+    document.getElementById('atCancelEditBtn').classList.add('hidden');
+    document.getElementById('atName').value = '';
+    document.getElementById('atCycleType').value = 'monthly';
+    atSelectedMonths = [];
+    onAtCycleTypeChange();
+    document.getElementById('atDayOfMonth').value = '25';
+    document.getElementById('atShiftBusinessDay').checked = true;
+    document.getElementById('atAmountType').value = 'fixed';
+    onAtAmountTypeChange();
+    document.getElementById('atAmount').value = '';
+    if (document.getElementById('atNote')) document.getElementById('atNote').value = '';
+    document.getElementById('atStartYM').value = formatYM(atYear, atMonth);
+    document.getElementById('atEndYM').value = '';
+
+    const incChk = document.getElementById('atIncludeInExpense');
+    if (incChk) incChk.checked = false;
+    const instChk = document.getElementById('atIsInstallment');
+    if (instChk) instChk.checked = false;
+    toggleAtInstallmentMonths(false);
+    const instSel = document.getElementById('atInstallmentMonths');
+    if (instSel) instSel.value = '3';
+
+    const preChk = document.getElementById('atUsePreTransfer');
+    if (preChk) preChk.checked = false;
+    const preDaySel = document.getElementById('atPreTransferDay');
+    if (preDaySel) preDaySel.value = '20';
+    toggleAtPreTransferFields(false);
+
+    syncAtFormOptions();
+}
+
+function toggleAtActive(id) {
+    const at = db.autoTransfers.find(a => a.id === id);
+    if (!at) return;
+    at.active = (at.active === false);
+    saveDb();
+}
+
+function deleteAt(id) {
+    const at = db.autoTransfers.find(a => a.id === id);
+    if (!at) return;
+    if (confirm(`'${at.name}' 정기 항목을 삭제하시겠습니까?\n(이미 가계부에 반영된 과거 내역은 삭제되지 않고 유지됩니다.)`)) {
+        db.autoTransfers = db.autoTransfers.filter(a => a.id !== id);
+        atSelectedPendingIds.delete(id);
+        clearAtDraftsForItem(id);
+        saveDb();
+    }
+}
+
+function getFilteredAtMasterList() {
+    const nowYM = formatYM(todayObj.getFullYear(), todayObj.getMonth() + 1);
+    const keyword = (document.getElementById('atMasterSearchInput')?.value || '').trim().toLowerCase();
+    const allUserItems = (db.autoTransfers || []).filter(at => matchesGlobalUser(at.user));
+    let list = allUserItems.filter(at => {
+        const isEnded = !!(at.endYM && at.endYM < nowYM);
+        const isPaused = (at.active === false);
+        if (atMasterFilter === 'active') return !isPaused && !isEnded;
+        if (atMasterFilter === 'paused') return isPaused;
+        if (atMasterFilter === 'ended') return isEnded;
+        return true;
+    });
+    if (keyword) {
+        list = list.filter(at => matchesAtExecKeyword(at, keyword));
+    }
+    list.sort(compareAutoTransferItems);
+    return { allUserItems, list, nowYM, keyword };
+}
+
+function groupAutoItemsByOwner(sortedList) {
+    return groupEntriesByOwner(sortedList, item => item.user);
+}
+
+function toggleAtMasterUserGroup(owner) {
+    atMasterExpandedUsers[owner] = !atMasterExpandedUsers[owner];
+    renderAtMasterList();
+}
+
+function toggleAllAtMasterUserGroups() {
+    const { list } = getFilteredAtMasterList();
+    const groups = groupAutoItemsByOwner(list);
+    if (groups.length === 0) return;
+    const allOpen = groups.every(g => !!atMasterExpandedUsers[g.owner]);
+    groups.forEach(g => { atMasterExpandedUsers[g.owner] = !allOpen; });
+    renderAtMasterList();
+}
+
+function renderAtMasterList() {
+    const groupedWrap = document.getElementById('atMasterGroupedList');
+    const toggleAllBtn = document.getElementById('atMasterToggleAllBtn');
+    if (!groupedWrap) return;
+
+    const { allUserItems, list, nowYM, keyword } = getFilteredAtMasterList();
+    const badgeEl = document.getElementById('atMasterTotalBadge');
+    if (badgeEl) badgeEl.textContent = `${allUserItems.length}건`;
+
+    const groups = groupAutoItemsByOwner(list);
+    if (groups.length === 0) {
+        if (toggleAllBtn) toggleAllBtn.classList.add('hidden');
+        groupedWrap.innerHTML = `<div class="bg-gray-50 p-6 rounded-2xl border border-gray-200 text-center text-xs text-gray-400">${keyword ? '검색 조건에 맞는 정기 항목이 없습니다.' : '해당 조건의 정기 항목이 없습니다.'}</div>`;
+        return;
+    }
+
+    if (toggleAllBtn) {
+        toggleAllBtn.classList.remove('hidden');
+        const allOpen = groups.every(g => !!atMasterExpandedUsers[g.owner]);
+        toggleAllBtn.textContent = allOpen ? '모두 접기' : '모두 펼치기';
+    }
+
+    groupedWrap.innerHTML = groups.map(g => {
+        const isOpen = !!keyword || !!atMasterExpandedUsers[g.owner];
+        const escOwner = g.owner.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
+        const expCnt = g.items.filter(x => getTypeBehavior(x.type) === 'expense').length;
+        const trCnt = g.items.filter(x => {
+            const b = getTypeBehavior(x.type);
+            return b === 'transfer' || b === 'voucher';
+        }).length;
+        const incCnt = g.items.filter(x => getTypeBehavior(x.type) === 'income').length;
+        const summaryParts = [];
+        if (expCnt > 0) summaryParts.push(`지출 ${expCnt}`);
+        if (trCnt > 0) summaryParts.push(`이체 ${trCnt}`);
+        if (incCnt > 0) summaryParts.push(`수입 ${incCnt}`);
+        const summaryText = summaryParts.join(' · ');
+
+        const bodyHtml = isOpen ? `
+            <div class="hidden md:block border-t border-gray-200 overflow-x-auto">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead class="bg-gray-50 text-gray-500 border-b border-gray-200">
+                        <tr>
+                            <th class="py-2.5 px-3 whitespace-nowrap">상태</th>
+                            <th class="py-2.5 px-3 whitespace-nowrap">항목 / 분류 / 비고</th>
+                            <th class="py-2.5 px-3 whitespace-nowrap">주기 / 기간</th>
+                            <th class="py-2.5 px-3 whitespace-nowrap">결제수단 / 사전이체</th>
+                            <th class="py-2.5 px-3 text-right whitespace-nowrap">금액 기준</th>
+                            <th class="py-2.5 px-3 text-center whitespace-nowrap">관리</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-100">
+                        ${g.items.map(at => {
+                            const isEnded = !!(at.endYM && at.endYM < nowYM);
+                            const isPaused = (at.active === false);
+                            const b = getTypeBehavior(at.type);
+                            const isTr = (b === 'transfer' || b === 'voucher');
+                            const methodHtml = isTr ? `${getAtAssetLabelHtml(at.method)} → ${getAtAssetLabelHtml(at.targetAsset)}` : getAtAssetLabelHtml(at.method);
+                            const preInfo = getPreTransferInfoForAt(at);
+                            const cycleLabel = at.cycleType === 'specific'
+                                ? `${(at.months || []).map(m => m + '월').join(', ')} (${at.dayOfMonth}일)`
+                                : `매월 ${at.dayOfMonth === 31 ? '말일' : at.dayOfMonth + '일'}`;
+                            const statusBadge = isEnded
+                                ? `<span class="px-1.5 py-0.5 rounded bg-gray-200 text-gray-600 font-bold text-[10px]">종료됨</span>`
+                                : (isPaused
+                                    ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px]">일시중지</span>`
+                                    : `<span class="px-1.5 py-0.5 rounded bg-green-100 text-green-800 font-bold text-[10px]">사용 중</span>`);
+                            const incBadge = (isTr && at.includeInExpense)
+                                ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 font-bold">고정비 포함</span>` : '';
+                            const preBadge = preInfo
+                                ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold">사전이체 ${preInfo.day === 31 ? '말일' : preInfo.day + '일'}</span>` : '';
+                            const closedWarnBadge = (!isPaused && !isEnded && isAtUsingClosedAsset(at))
+                                ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-bold whitespace-nowrap">해지 자산 확인</span>` : '';
+
+                            return `
+                                <tr class="hover:bg-orange-50/30 ${isPaused || isEnded ? 'opacity-60' : ''}">
+                                    <td class="py-2.5 px-3 whitespace-nowrap">${statusBadge}</td>
+                                    <td class="py-2.5 px-3">
+                                        <div class="flex items-center gap-1.5 flex-wrap">
+                                            <span class="font-bold text-gray-800">${escHtml(at.name)}</span>
+                                            ${Number(at.installmentMonths) > 1 ? `<span class="text-[10px] px-1 rounded bg-pink-100 text-pink-800 font-bold">${at.installmentMonths}개월</span>` : ''}
+                                            ${closedWarnBadge}${preBadge}${incBadge}
+                                        </div>
+                                        <div class="text-[10px] text-gray-400 mt-0.5">${escHtml(at.type)} (${escHtml(at.catMain)}${at.catSub ? '/' + escHtml(at.catSub) : ''})</div>
+                                        ${at.note ? `<div class="text-[10px] text-amber-800 mt-0.5">메모: ${escHtml(at.note)}</div>` : ''}
+                                    </td>
+                                    <td class="py-2.5 px-3 text-gray-600 whitespace-nowrap">
+                                        <div>${cycleLabel}</div>
+                                        <div class="text-[10px] text-gray-400">${at.startYM || '-'} ~ ${at.endYM || '무기한'}${at.shiftBusinessDay ? ' · 영업일' : ''}</div>
+                                    </td>
+                                    <td class="py-2.5 px-3 text-gray-600 whitespace-nowrap">
+                                        <div>${methodHtml}</div>
+                                        ${preInfo ? `<div class="text-[10px] text-blue-700 font-bold mt-0.5">사전: ${getAtAssetLabelHtml(preInfo.fromId)} → ${getAtAssetLabelHtml(preInfo.targetId)}</div>` : ''}
+                                    </td>
+                                    <td class="py-2.5 px-3 text-right font-bold whitespace-nowrap">
+                                        ${at.amountType === 'variable' ? `<span class="text-purple-700">변동 (전년동월)</span>` : `${Number(at.amount).toLocaleString()}원`}
+                                    </td>
+                                    <td class="py-2.5 px-3 text-center whitespace-nowrap space-x-1">
+                                        <button onclick="toggleAtActive('${at.id}')" class="px-2 py-0.5 bg-amber-50 hover:bg-amber-100 rounded text-amber-800 font-bold">${isPaused ? '재개' : '중지'}</button>
+                                        <button onclick="startEditAt('${at.id}')" class="px-2 py-0.5 bg-gray-100 hover:bg-gray-200 rounded text-gray-700 font-bold">수정</button>
+                                        <button onclick="deleteAt('${at.id}')" class="px-2 py-0.5 bg-red-50 hover:bg-red-100 rounded text-red-600 font-bold">삭제</button>
+                                    </td>
+                                </tr>`;
+                        }).join('')}
+                    </tbody>
+                </table>
+            </div>
+            <div class="md:hidden border-t border-gray-200 p-3 space-y-2 bg-gray-50">
+                ${g.items.map(at => {
+                    const isEnded = !!(at.endYM && at.endYM < nowYM);
+                    const isPaused = (at.active === false);
+                    const b = getTypeBehavior(at.type);
+                    const isTr = (b === 'transfer' || b === 'voucher');
+                    const methodHtml = isTr ? `${getAtAssetLabelHtml(at.method)} → ${getAtAssetLabelHtml(at.targetAsset)}` : getAtAssetLabelHtml(at.method);
+                    const preInfo = getPreTransferInfoForAt(at);
+                    const cycleLabel = at.cycleType === 'specific'
+                        ? `${(at.months || []).map(m => m + '월').join(', ')} (${at.dayOfMonth}일)`
+                        : `매월 ${at.dayOfMonth === 31 ? '말일' : at.dayOfMonth + '일'}`;
+                    const statusBadge = isEnded
+                        ? `<span class="px-1.5 py-0.5 rounded bg-gray-200 text-gray-600 font-bold text-[10px] shrink-0 whitespace-nowrap">종료됨</span>`
+                        : (isPaused
+                            ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px] shrink-0 whitespace-nowrap">일시중지</span>`
+                            : `<span class="px-1.5 py-0.5 rounded bg-green-100 text-green-800 font-bold text-[10px] shrink-0 whitespace-nowrap">사용 중</span>`);
+                    const incBadge = (isTr && at.includeInExpense)
+                        ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 font-bold whitespace-nowrap">고정비 포함</span>` : '';
+                    const preBadge = preInfo
+                        ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold whitespace-nowrap">사전이체 ${preInfo.day === 31 ? '말일' : preInfo.day + '일'}</span>` : '';
+                    const closedWarnBadge = (!isPaused && !isEnded && isAtUsingClosedAsset(at))
+                        ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-bold whitespace-nowrap">해지 자산 확인</span>` : '';
+                    const amtHtml = at.amountType === 'variable'
+                        ? `<span class="text-purple-700 font-bold text-xs whitespace-nowrap">변동 (전년동월)</span>`
+                        : `<span class="font-bold text-sm text-gray-800 whitespace-nowrap">${Number(at.amount).toLocaleString()}원</span>`;
+
+                    return `
+                        <div class="bg-white p-3.5 rounded-2xl border border-gray-200 space-y-2 text-xs ${isPaused || isEnded ? 'opacity-60' : ''}">
+                            <div class="flex justify-between items-start gap-2">
+                                <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                    ${statusBadge}
+                                    <span class="font-bold text-sm text-gray-800 truncate">${escHtml(at.name)}</span>
+                                    ${Number(at.installmentMonths) > 1 ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-pink-100 text-pink-800 font-bold whitespace-nowrap">${at.installmentMonths}개월</span>` : ''}
+                                    ${closedWarnBadge}${preBadge}${incBadge}
+                                </div>
+                                <div class="shrink-0">${amtHtml}</div>
+                            </div>
+                            <div class="text-[11px] text-gray-500 space-y-0.5">
+                                <div>${escHtml(at.type)} (${escHtml(at.catMain)}${at.catSub ? '/' + escHtml(at.catSub) : ''})</div>
+                                <div><b class="text-gray-700">${cycleLabel}</b> · ${at.startYM || '-'} ~ ${at.endYM || '무기한'}${at.shiftBusinessDay ? ' · 영업일' : ''}</div>
+                                <div class="truncate">수단: ${methodHtml}</div>
+                                ${preInfo ? `<div class="text-blue-700 font-bold truncate">사전이체: ${getAtAssetLabelHtml(preInfo.fromId)} → ${getAtAssetLabelHtml(preInfo.targetId)}</div>` : ''}
+                                ${at.note ? `<div class="text-amber-800 bg-amber-50/70 border border-amber-100 rounded-lg px-2 py-0.5 mt-1">메모: ${escHtml(at.note)}</div>` : ''}
+                            </div>
+                            <div class="flex justify-end gap-1.5 pt-2 border-t border-gray-100">
+                                <button onclick="toggleAtActive('${at.id}')" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 rounded-lg text-amber-800 font-bold text-[11px] whitespace-nowrap">${isPaused ? '재개' : '중지'}</button>
+                                <button onclick="startEditAt('${at.id}')" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg text-gray-700 font-bold text-[11px] whitespace-nowrap">수정</button>
+                                <button onclick="deleteAt('${at.id}')" class="px-2.5 py-1 bg-red-50 hover:bg-red-100 rounded-lg text-red-600 font-bold text-[11px] whitespace-nowrap">삭제</button>
+                            </div>
+                        </div>`;
+                }).join('')}
+            </div>` : '';
+
+        return `
+            <div class="bg-white rounded-2xl border border-gray-200 overflow-hidden shadow-sm">
+                <div onclick="toggleAtMasterUserGroup('${escOwner}')" class="px-4 py-3 flex justify-between items-center gap-2 cursor-pointer hover:bg-gray-50 select-none">
+                    <div class="flex items-center gap-2 min-w-0">
+                        ${getOwnerBadgeHtml(g.owner)}
+                        <span class="font-bold text-sm text-gray-800 truncate">${escHtml(g.owner)}</span>
+                        <span class="text-[11px] px-2 py-0.5 rounded-full bg-orange-50 text-orange-800 font-bold shrink-0">${g.items.length}건</span>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                        <span class="text-[11px] text-gray-500 font-bold whitespace-nowrap">${summaryText}</span>
+                        <span class="text-[11px] text-gray-500 font-bold">${isOpen ? '▲' : '▼'}</span>
+                    </div>
+                </div>
+                ${bodyHtml}
+            </div>`;
+    }).join('');
+}
