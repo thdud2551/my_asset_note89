@@ -1713,17 +1713,17 @@ function renderSelectedDayPanel(dayDues = []) {
 
     let normalHtml = '';
     if (normalEntries.length > 0) {
-        let expCnt = 0, expSum = 0, incCnt = 0, incSum = 0, savCnt = 0, savSum = 0;
+        let incCnt = 0, incSum = 0, expCnt = 0, expSum = 0, savCnt = 0, savSum = 0;
         normalEntries.forEach(t => {
             const b = getTypeBehavior(t.type);
             const amt = Number(t.displayAmount) || 0;
-            if (b === 'expense') { expCnt++; expSum += amt; }
-            else if (b === 'income') { incCnt++; incSum += amt; }
+            if (b === 'income') { incCnt++; incSum += amt; }
+            else if (b === 'expense') { expCnt++; expSum += amt; }
             else { savCnt++; savSum += amt; }
         });
         const normalSummaryParts = [];
-        if (expCnt > 0) normalSummaryParts.push(`<span class="text-rose-700 font-bold whitespace-nowrap">지출 ${expCnt}건 합계 ${expSum.toLocaleString()}원</span>`);
         if (incCnt > 0) normalSummaryParts.push(`<span class="text-blue-700 font-bold whitespace-nowrap">수입 ${incCnt}건 합계 ${incSum.toLocaleString()}원</span>`);
+        if (expCnt > 0) normalSummaryParts.push(`<span class="text-rose-700 font-bold whitespace-nowrap">지출 ${expCnt}건 합계 ${expSum.toLocaleString()}원</span>`);
         if (savCnt > 0) normalSummaryParts.push(`<span class="text-purple-700 font-bold whitespace-nowrap">저축·충전 ${savCnt}건 합계 ${savSum.toLocaleString()}원</span>`);
 
         normalHtml = `
