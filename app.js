@@ -141,8 +141,138 @@ function getAssetLabel(idOrName, withOwner = true) {
     return (withOwner && a.owner) ? `[${a.owner}] ${a.name}` : a.name;
 }
 
+function isAssetClosed(idOrName) {
+    const a = findAsset(idOrName);
+    return !!(a && a.closed);
+}
+
+function getClosedBadgeHtml(assetOrId, extraCls = '') {
+    const a = (assetOrId && typeof assetOrId === 'object') ? assetOrId : findAsset(assetOrId);
+    if (!a || !a.closed) return '';
+    return `<span class="inline-block text-[9px] px-1 py-0.5 rounded bg-gray-200 text-gray-600 font-bold leading-none whitespace-nowrap align-middle ml-1 ${extraCls}">해지</span>`;
+}
+
+function getAssetLabelHtml(idOrName, withOwner = true) {
+    if (!idOrName) return '-';
+    const a = findAsset(idOrName);
+    if (!a) return escHtml(idOrName);
+    const txt = (withOwner && a.owner) ? `[${a.owner}] ${a.name}` : a.name;
+    return `${escHtml(txt)}${a.closed ? getClosedBadgeHtml(a) : ''}`;
+}
+
 function getAssetOptionText(a) {
-    return `[${a.type} · ${a.owner || '미지정'}] ${a.name}`;
+    const closedTag = a && a.closed ? ' (해지)' : '';
+    return `[${a.type} · ${a.owner || '미지정'}] ${a.name}${closedTag}`;
+}
+
+function filterAssetsForSelect(list, allowIds = []) {
+    const allowSet = new Set((allowIds || []).filter(Boolean).map(v => resolveToAssetId(v)));
+    return (list || []).filter(a => !a.closed || allowSet.has(a.id));
+}
+
+function getAssetReferenceCounts(assetId) {
+    const nowYM = formatYM(todayObj.getFullYear(), todayObj.getMonth() + 1);
+    const txCount = (db.transactions || []).filter(t =>
+        resolveToAssetId(t.method) === assetId || resolveToAssetId(t.targetAsset) === assetId
+    ).length;
+    const evCount = (db.cardEvents || []).filter(ev =>
+        (ev.cardId ? ev.cardId === assetId : resolveToAssetId(ev.cardName) === assetId) ||
+        resolveToAssetId(ev.fromAccount) === assetId
+    ).length;
+    const atRefs = (db.autoTransfers || []).filter(at =>
+        resolveToAssetId(at.method) === assetId ||
+        resolveToAssetId(at.targetAsset) === assetId ||
+        (at.usePreTransfer && resolveToAssetId(at.preTransferFrom) === assetId)
+    );
+    const activeAtList = atRefs.filter(at => at.active !== false && (!at.endYM || at.endYM >= nowYM));
+    const linkedActiveCards = (db.assets || []).filter(a =>
+        a.group === 'card' && !a.closed && a.id !== assetId && (
+            resolveToAssetId(a.linkedAccount) === assetId ||
+            (a.usePreTransfer && resolveToAssetId(a.preTransferFrom) === assetId)
+        )
+    );
+    const linkedActiveDebts = (db.assets || []).filter(a =>
+        a.group === 'debt' && !a.closed && a.id !== assetId &&
+        resolveToAssetId(a.linkedAccount) === assetId
+    );
+    return { txCount, evCount, atAllCount: atRefs.length, activeAtList, linkedActiveCards, linkedActiveDebts };
+}
+
+function getAssetClosureWarnings(asset) {
+    const warnings = [];
+    const refs = getAssetReferenceCounts(asset.id);
+    const formatNames = (arr) => {
+        const names = arr.slice(0, 3).map(x => x.name).join(', ');
+        return arr.length > 3 ? `${names} 외 ${arr.length - 3}건` : names;
+    };
+
+    if (refs.activeAtList.length > 0) {
+        warnings.push(`사용 중인 [정기 지출] ${refs.activeAtList.length}건에 연결됨 (${formatNames(refs.activeAtList)})`);
+    }
+    if (refs.linkedActiveCards.length > 0) {
+        warnings.push(`사용 중인 카드 ${refs.linkedActiveCards.length}장의 출금/사전이체 계좌로 연결됨 (${formatNames(refs.linkedActiveCards)})`);
+    }
+    if (refs.linkedActiveDebts.length > 0) {
+        warnings.push(`사용 중인 대출·부채 ${refs.linkedActiveDebts.length}건의 상환 계좌로 연결됨 (${formatNames(refs.linkedActiveDebts)})`);
+    }
+
+    if (typeof computeAssetSnapshotAsOf === 'function') {
+        const snap = computeAssetSnapshotAsOf(formatYMD(new Date()), true);
+        if (asset.group === 'bank') {
+            const bIt = snap.bankItems.find(x => x.asset.id === asset.id);
+            if (bIt && bIt.currentVal !== 0) {
+                warnings.push(`현재 잔액이 ${bIt.currentVal.toLocaleString()}원 남아 있습니다. (0원 정리 권장)`);
+            }
+        } else if (asset.group === 'debt') {
+            if (asset.type === '마이너스통장') {
+                const sIt = snap.bankItems.find(x => x.asset.id === asset.id && x.isMinusSurplus);
+                const dIt = snap.debtItems.find(x => x.asset.id === asset.id);
+                if (sIt && sIt.currentVal > 0) warnings.push(`예치 잔액 +${sIt.currentVal.toLocaleString()}원이 남아 있습니다.`);
+                if (dIt && dIt.balance > 0) warnings.push(`마이너스 부채 잔액 ${dIt.balance.toLocaleString()}원이 남아 있습니다.`);
+            } else {
+                const dIt = snap.debtItems.find(x => x.asset.id === asset.id);
+                if (dIt && dIt.balance > 0) warnings.push(`남은 대출 원금이 ${dIt.balance.toLocaleString()}원 남아 있습니다.`);
+            }
+        }
+    }
+
+    if (asset.group === 'card') {
+        const rev = Number(asset.revolving) || 0;
+        if (rev > 0) warnings.push(`리볼빙 잔액이 ${rev.toLocaleString()}원 남아 있습니다.`);
+        if (asset.type === '신용카드') {
+            const ymSet = new Set();
+            const cy = todayObj.getFullYear(), cm = todayObj.getMonth() + 1;
+            ymSet.add(formatYM(cy, cm));
+            const n1 = addMonthToYM(cy, cm, 1);
+            ymSet.add(formatYM(n1.y, n1.m));
+            (db.transactions || []).forEach(t => {
+                if (getTypeBehavior(t.type) !== 'expense' || resolveToAssetId(t.method) !== asset.id || !t.date) return;
+                const fb = getEffectiveFirstBillingYMForTx(asset, t).firstBill;
+                const months = Number(t.installmentMonths) || 1;
+                for (let i = 0; i < months; i++) {
+                    const bm = addMonthToYM(fb.y, fb.m, i);
+                    ymSet.add(formatYM(bm.y, bm.m));
+                }
+            });
+            (db.cardEvents || []).forEach(ev => {
+                if (isCardEventMatch(ev, asset) && ev.billingYM) ymSet.add(ev.billingYM);
+            });
+            const pendingBills = [];
+            Array.from(ymSet).sort().forEach(ym => {
+                const [y, m] = ym.split('-').map(Number);
+                const bill = computeCardBillForMonth(asset, y, m, false);
+                if (!bill.settlement && bill.remainingAmount > 0) {
+                    pendingBills.push({ ym, amt: bill.remainingAmount });
+                }
+            });
+            if (pendingBills.length > 0) {
+                const totalP = pendingBills.reduce((s, x) => s + x.amt, 0);
+                const preview = pendingBills.slice(0, 3).map(x => `${x.ym}(${x.amt.toLocaleString()}원)`).join(', ');
+                warnings.push(`미정산 청구 예정 ${pendingBills.length}건 · 총 ${totalP.toLocaleString()}원 (${preview}${pendingBills.length > 3 ? ` 외 ${pendingBills.length - 3}건` : ''})`);
+            }
+        }
+    }
+    return warnings;
 }
 
 function getOwnerBadgeHtml(owner) {
@@ -176,6 +306,8 @@ function migrateDbData() {
     const fallbackOwner = db.users[0] || '나';
     (db.assets || []).forEach(a => {
         if (!a.owner) a.owner = fallbackOwner;
+        if (typeof a.closed !== 'boolean') a.closed = false;
+        if (typeof a.closedDate !== 'string') a.closedDate = '';
         if (a.group === 'card') {
             if (!a.perfBasis) a.perfBasis = 'calendar';
             if (typeof a.trackPerf !== 'boolean') {
@@ -685,6 +817,7 @@ let cfCardListMobileOpen = false;
 let selectedCatType = db.txTypes[0] ? db.txTypes[0].name : '지출';
 let selectedMainCat = '';
 let settingsAssetExpanded = {};
+let settingsAssetFilter = 'active'; // 'active' | 'closed' | 'all'
 let pendingRestoreConfirmFn = null;
 
 function saveDb() {
@@ -863,6 +996,7 @@ function goHomeAndResetUI() {
     // 7. [설정] 하위 탭 1번 · 모든 신규 등록 폼/목록/비상 백업/초기화 영역 기본 접힘
     switchSubTab('sub1');
     selectAssetTab('bank');
+    settingsAssetFilter = 'active';
     settingsAssetExpanded = {};
     selectedCatType = db.txTypes[0] ? db.txTypes[0].name : '지출';
     selectedMainCat = Object.keys(db.categories[selectedCatType] || {})[0] || '';
@@ -1099,12 +1233,17 @@ function onTxTypeChange(keepSelection = false) {
     const minusAccounts = db.assets.filter(a => a.group === 'debt' && a.type === '마이너스통장');
     const generalLoans = db.assets.filter(a => a.group === 'debt' && a.type === '일반대출');
 
+    const editTxId = document.getElementById('editTxId')?.value || '';
+    const editingTx = editTxId ? (db.transactions || []).find(t => t.id === editTxId) : null;
+    const allowMethodIds = editingTx && editingTx.method ? [resolveToAssetId(editingTx.method)] : [];
+    const allowTargetIds = editingTx && editingTx.targetAsset ? [resolveToAssetId(editingTx.targetAsset)] : [];
+
     if (isTransfer) {
         const fromSel = document.getElementById('txFromAccount');
         const toSel = document.getElementById('txToAccount');
         const prevFrom = fromSel.value, prevTo = toSel.value;
-        const fromList = sortAssetsForUser([...banksNoVoucher, ...minusAccounts], selectedUser);
-        const toList = sortAssetsForUser((behavior === 'voucher') ? vouchersOnly : [...banksNoVoucher, ...minusAccounts, ...generalLoans], selectedUser);
+        const fromList = sortAssetsForUser(filterAssetsForSelect([...banksNoVoucher, ...minusAccounts], allowMethodIds), selectedUser);
+        const toList = sortAssetsForUser(filterAssetsForSelect((behavior === 'voucher') ? vouchersOnly : [...banksNoVoucher, ...minusAccounts, ...generalLoans], allowTargetIds), selectedUser);
 
         document.getElementById('txToAccountLabel').textContent = (behavior === 'voucher') ? '입금 자산 (충전할 선불·상품권)' : '입금 자산 (통장·적금·투자·대출)';
         fromSel.innerHTML = fromList.length ? fromList.map(a => `<option value="${escHtml(a.id)}">${escHtml(getAssetOptionText(a))}</option>`).join('') : '<option value="">등록된 출금 계좌 없음</option>';
@@ -1116,7 +1255,7 @@ function onTxTypeChange(keepSelection = false) {
         const methodSel = document.getElementById('txMethod');
         const prevMethod = methodSel.value;
         document.getElementById('txMethodLabel').textContent = isExpense ? '결제수단' : '입금 계좌 / 자산';
-        const list = sortAssetsForUser(isExpense ? [...cards, ...banksAll, ...minusAccounts] : [...banksAll, ...minusAccounts], selectedUser);
+        const list = sortAssetsForUser(filterAssetsForSelect(isExpense ? [...cards, ...banksAll, ...minusAccounts] : [...banksAll, ...minusAccounts], allowMethodIds), selectedUser);
         methodSel.innerHTML = list.length ? list.map(a => `<option value="${escHtml(a.id)}">${escHtml(getAssetOptionText(a))}</option>`).join('') : '<option value="">등록된 자산 없음</option>';
         if (keepSelection && prevMethod && list.some(a => a.id === prevMethod)) methodSel.value = prevMethod;
         onTxMethodChange();
@@ -1509,7 +1648,7 @@ function buildSelectedDayTxCardHtml(t) {
     const autoBadge = t.fromAutoTransfer ? `<span class="px-1.5 py-0.5 rounded bg-orange-50 text-orange-700 font-bold text-[10px]">정기</span>` : '';
     const preBadge = t.isPreTransfer ? `<span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px]">사전이체</span>` : '';
     const incBadge = isIncTransfer ? `<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 font-bold text-[10px]">고정비 포함</span>` : '';
-    const methodDisplay = isTr ? `${getAssetLabel(t.method)} → ${getAssetLabel(t.targetAsset)}` : getAssetLabel(t.method);
+    const methodDisplayHtml = isTr ? `${getAssetLabelHtml(t.method)} → ${getAssetLabelHtml(t.targetAsset)}` : getAssetLabelHtml(t.method);
     const instSub = t.isInstallmentSlice
         ? ` · 총 ${t.totalAmount.toLocaleString()}원${t.instIndex > 1 ? ` (원결제 ${t.originalDate})` : ''}`
         : '';
@@ -1525,7 +1664,7 @@ function buildSelectedDayTxCardHtml(t) {
                     <span class="font-bold text-amber-900">${escHtml(t.catMain)}${t.catSub ? ' · ' + escHtml(t.catSub) : ''}</span>
                     ${autoBadge}${preBadge}${incBadge}${instBadge}<span class="text-gray-800">${escHtml(getDisplayTxMemo(t))}</span>
                 </div>
-                <div class="text-[11px] text-gray-400">${escHtml(t.type)} | ${escHtml(methodDisplay)}${instSub}</div>
+                <div class="text-[11px] text-gray-400">${escHtml(t.type)} | ${methodDisplayHtml}${instSub}</div>
             </div>
             <div class="flex items-center gap-2 ml-auto">
                 <span class="font-bold text-sm ${amtColor}">${sign}${Number(t.displayAmount).toLocaleString()}원</span>
@@ -1632,13 +1771,16 @@ function buildTxListTableRowHtml(t, isPreRow = false) {
     const methodText = isTr
         ? `${getAssetLabel(t.method)} → ${getAssetLabel(t.targetAsset)}`
         : getAssetLabel(t.method);
+    const methodHtml = isTr
+        ? `${getAssetLabelHtml(t.method)} → ${getAssetLabelHtml(t.targetAsset)}`
+        : getAssetLabelHtml(t.method);
 
     const catMethodHtml = `
         <div class="flex items-center gap-1 flex-wrap">
             <span class="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 font-bold shrink-0">${escHtml(t.type)}</span>
             <span class="font-bold text-gray-800">${escHtml(t.catMain)}</span>${t.catSub ? `<span class="text-gray-400">/${escHtml(t.catSub)}</span>` : ''}
         </div>
-        <div class="text-[10px] ${isTr ? 'text-purple-600' : 'text-gray-500'} mt-0.5 truncate max-w-[180px]" title="${escHtml(methodText)}">${escHtml(methodText)}</div>`;
+        <div class="text-[10px] ${isTr ? 'text-purple-600' : 'text-gray-500'} mt-0.5 truncate max-w-[180px]" title="${escHtml(methodText)}">${methodHtml}</div>`;
 
     const instHint = t.isInstallmentSlice
         ? `<div class="text-[10px] text-gray-400 mt-0.5">총 ${t.totalAmount.toLocaleString()}원${t.instIndex > 1 ? ` · 원결제 ${t.originalDate.slice(2).replace(/-/g, '.')}` : ''}</div>`
@@ -1675,7 +1817,7 @@ function buildTxListMobileCardHtml(t) {
     const preBadge = t.isPreTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold whitespace-nowrap">사전이체</span>` : '';
     const incBadge = isIncTransfer ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 font-bold whitespace-nowrap">고정비</span>` : '';
     const shortDate = t.displayDate ? t.displayDate.slice(2).replace(/-/g, '.') : '';
-    const methodDisplay = isTr ? `${getAssetLabel(t.method)} → ${getAssetLabel(t.targetAsset)}` : getAssetLabel(t.method);
+    const methodDisplayHtml = isTr ? `${getAssetLabelHtml(t.method)} → ${getAssetLabelHtml(t.targetAsset)}` : getAssetLabelHtml(t.method);
     const instHint = t.isInstallmentSlice
         ? `<div class="text-[10px] text-gray-400">총 ${t.totalAmount.toLocaleString()}원${t.instIndex > 1 ? ` · 원결제 ${t.originalDate.slice(2).replace(/-/g, '.')}` : ''}</div>`
         : '';
@@ -1697,7 +1839,7 @@ function buildTxListMobileCardHtml(t) {
             </div>
             ${instHint}
             <div class="flex justify-between items-center gap-2 pt-1.5 border-t border-gray-100">
-                <span class="text-[11px] text-gray-500 truncate">${escHtml(methodDisplay)}</span>
+                <span class="text-[11px] text-gray-500 truncate">${methodDisplayHtml}</span>
                 <div class="flex gap-1.5 shrink-0">
                     <button onclick="startEditTx('${t.id}')" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg font-bold text-[11px]">수정</button>
                     <button onclick="deleteTx('${t.id}')" class="px-2.5 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded-lg font-bold text-[11px]">삭제</button>
@@ -2009,7 +2151,7 @@ function getCashflowEntriesForMonth(year, month, ignoreUserAndAccount = false) {
                 id: `CF_S_${card.id}_${bill.billingYM}`, date: bill.payDate, kind: 'scheduled', cfSortGroup: 5,
                 accountId: linkedId, account: linkedId ? getAssetLabel(linkedId) : '계좌 미지정',
                 title: `[청구 예정] ${getAssetLabel(card.id)} 카드대금`, sub: `결제일 ${month}월 ${card.payDay}일`,
-                amount: bill.remainingAmount, sourceType: 'scheduled'
+                amount: bill.remainingAmount, sourceType: 'scheduled', cardClosed: !!card.closed
             });
         }
     });
@@ -2019,9 +2161,15 @@ function getCashflowEntriesForMonth(year, month, ignoreUserAndAccount = false) {
 function renderTab2() {
     document.getElementById('cfMonthTitle').textContent = `${cfYear}년 ${cfMonth}월`;
     const accSel = document.getElementById('cfAccountFilter');
-    const accs = sortAssetsByOwnerTypeName(db.assets.filter(a =>
-        ((a.group === 'bank' && a.type !== '선불·상품권' && a.type !== '실물자산') || (a.group === 'debt' && a.type === '마이너스통장')) &&
-        matchesGlobalUser(a.owner)
+    const allMonthEntries = getCashflowEntriesForMonth(cfYear, cfMonth, true);
+    const activeInMonthIds = new Set(allMonthEntries.map(e => e.accountId).filter(Boolean));
+    const allowAccIds = [...activeInMonthIds, ...(cfAccountFilter !== '전체' ? [cfAccountFilter] : [])];
+    const accs = sortAssetsByOwnerTypeName(filterAssetsForSelect(
+        db.assets.filter(a =>
+            ((a.group === 'bank' && a.type !== '선불·상품권' && a.type !== '실물자산') || (a.group === 'debt' && a.type === '마이너스통장')) &&
+            matchesGlobalUser(a.owner)
+        ),
+        allowAccIds
     ));
     accSel.innerHTML = `<option value="전체">전체 통장 (내부이체 제외)</option>` + accs.map(a => `<option value="${escHtml(a.id)}">${escHtml(getAssetOptionText(a))}</option>`).join('');
     if (cfAccountFilter !== '전체' && !accs.some(a => a.id === cfAccountFilter)) cfAccountFilter = '전체';
@@ -2037,9 +2185,9 @@ function renderTab2() {
     const diffEl = document.getElementById('cfSumDiff');
     diffEl.textContent = `${diff >= 0 ? '+' : ''}${diff.toLocaleString()}원`;
     diffEl.className = `text-lg sm:text-xl font-bold mt-0.5 ${diff >= 0 ? 'text-gray-800' : 'text-rose-600'}`;
-    document.getElementById('cfAccountBadge').textContent = cfAccountFilter === '전체'
-        ? (isAllGlobalUsersSelected() ? '전체 통장' : `${getGlobalUserShortLabel()} 통장`)
-        : getAssetLabel(cfAccountFilter);
+    document.getElementById('cfAccountBadge').innerHTML = cfAccountFilter === '전체'
+        ? escHtml(isAllGlobalUsersSelected() ? '전체 통장' : `${getGlobalUserShortLabel()} 통장`)
+        : getAssetLabelHtml(cfAccountFilter);
 
     renderCfCardBillingBoxes();
     renderCfCalendarView(entries);
@@ -2162,17 +2310,20 @@ function renderCfCardBillingBoxes() {
         }
     }
 
-    const visibleBills = cfHideZeroCards
-        ? bills.filter(b =>
-            b.grossAmount > 0 ||
-            b.remainingAmount > 0 ||
-            !!b.settlement ||
-            !!findCardBillPreTransferTx(b.card.id, b.billingYM) ||
-            (Number(b.card.revolving) || 0) > 0 ||
-            b.revInfo.totalRepayPrincipal > 0
-        )
-        : bills;
-    const hiddenCount = bills.length - visibleBills.length;
+    const hasBillActivity = (b) =>
+        b.grossAmount > 0 ||
+        b.remainingAmount > 0 ||
+        !!b.settlement ||
+        !!findCardBillPreTransferTx(b.card.id, b.billingYM) ||
+        (Number(b.card.revolving) || 0) > 0 ||
+        b.revInfo.totalRepayPrincipal > 0;
+
+    const visibleBills = bills.filter(b => {
+        const hasAct = hasBillActivity(b);
+        if (b.card.closed) return hasAct; // 해지 카드는 '0원 숨기기' 해제 시에도 잔액·청구 없으면 숨김
+        return cfHideZeroCards ? hasAct : true;
+    });
+    const hiddenCount = cfHideZeroCards ? bills.filter(b => !b.card.closed && !hasBillActivity(b)).length : 0;
 
     const hintEl = document.getElementById('cfHiddenZeroCount');
     if (hintEl) hintEl.textContent = hiddenCount > 0 ? `(0원 ${hiddenCount}장 숨김)` : '';
@@ -2215,11 +2366,11 @@ function renderCfCardBillingBoxes() {
             : '';
 
         return `
-            <div onclick="openCardDetailModal('${card.id}')" class="bg-white p-3.5 rounded-2xl border border-pink-200 hover:border-pink-400 hover:shadow-md cursor-pointer transition space-y-1.5">
+            <div onclick="openCardDetailModal('${card.id}')" class="bg-white p-3.5 rounded-2xl border border-pink-200 hover:border-pink-400 hover:shadow-md cursor-pointer transition space-y-1.5 ${card.closed ? 'opacity-80' : ''}">
                 <div class="flex justify-between items-center gap-2">
                     <div class="flex items-center gap-1.5 min-w-0">
                         ${getOwnerBadgeHtml(card.owner)}
-                        <span class="font-bold text-sm text-gray-800 truncate">${escHtml(card.name)}</span>
+                        <span class="font-bold text-sm text-gray-800 truncate">${escHtml(card.name)}${getClosedBadgeHtml(card)}</span>
                     </div>
                     ${badge}
                 </div>
@@ -2255,7 +2406,7 @@ function openCardDetailModal(cardId) {
                 <div class="min-w-0 space-y-0.5">
                     <div class="flex items-center gap-1.5 flex-wrap">
                         <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">사전이체 완료</span>
-                        <span class="text-[11px] text-gray-600 truncate">${escHtml(getAssetLabel(cardPreTx.method))} → ${escHtml(getAssetLabel(cardPreTx.targetAsset))}</span>
+                        <span class="text-[11px] text-gray-600 truncate">${getAssetLabelHtml(cardPreTx.method)} → ${getAssetLabelHtml(cardPreTx.targetAsset)}</span>
                     </div>
                 </div>
                 <div class="flex items-center gap-2 ml-auto shrink-0">
@@ -2271,7 +2422,7 @@ function openCardDetailModal(cardId) {
                 <div class="min-w-0">
                     <div class="flex items-center gap-1.5">
                         <span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 font-bold text-[10px] shrink-0">사전이체</span>
-                        <span class="text-[11px] font-bold text-blue-900 truncate">${escHtml(getAssetLabel(preInfo.fromId))} → ${escHtml(getAssetLabel(preInfo.targetId))}</span>
+                        <span class="text-[11px] font-bold text-blue-900 truncate">${getAssetLabelHtml(preInfo.fromId)} → ${getAssetLabelHtml(preInfo.targetId)}</span>
                     </div>
                 </div>
                 <button type="button" onclick="openCardPreTransferModal('${card.id}')" class="px-2.5 py-1.5 bg-blue-500 hover:bg-blue-600 text-white rounded-xl text-[11px] font-bold whitespace-nowrap shadow-sm ml-auto shrink-0">사전이체 반영</button>
@@ -2321,7 +2472,7 @@ function openCardDetailModal(cardId) {
                         <div class="flex items-center gap-1.5 flex-wrap">
                             <span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-bold whitespace-nowrap">수시 상환</span>
                             <span class="font-bold text-gray-800 whitespace-nowrap">${ev.date}</span>
-                            <span class="text-[11px] text-gray-500 truncate">${escHtml(getAssetLabel(ev.fromAccount))}</span>
+                            <span class="text-[11px] text-gray-500 truncate">${getAssetLabelHtml(ev.fromAccount)}</span>
                         </div>
                         ${iAmt > 0 ? `<div class="text-[10px] text-rose-600 font-bold mt-0.5">이자·수수료 ${iAmt.toLocaleString()}원 별도 기록됨</div>` : ''}
                     </div>
@@ -2338,7 +2489,7 @@ function openCardDetailModal(cardId) {
                      <div class="flex items-center gap-1.5 flex-wrap">
                          <span class="text-[10px] px-1.5 py-0.5 rounded bg-green-100 text-green-800 font-bold whitespace-nowrap">결제일 합산</span>
                          <span class="font-bold text-gray-800 whitespace-nowrap">${bill.settlement.date}</span>
-                         <span class="text-[11px] text-gray-500 truncate">${escHtml(getAssetLabel(bill.settlement.fromAccount))}</span>
+                         <span class="text-[11px] text-gray-500 truncate">${getAssetLabelHtml(bill.settlement.fromAccount)}</span>
                      </div>
                      <div class="text-[10px] text-gray-500 mt-0.5">대금 정산 취소 시 함께 원복됩니다.</div>
                  </div>
@@ -2365,9 +2516,9 @@ function openCardDetailModal(cardId) {
             <div>
                 <div class="flex items-center gap-1.5">
                     ${getOwnerBadgeHtml(card.owner)}
-                    <h3 class="title-font text-xl text-pink-900">${escHtml(card.name)}</h3>
+                    <h3 class="title-font text-xl text-pink-900">${escHtml(card.name)}${getClosedBadgeHtml(card)}</h3>
                 </div>
-                <div class="text-[11px] text-gray-500 mt-0.5">${cfYear}년 ${cfMonth}월 청구 · ${cfMonth}월 ${card.payDay}일 결제 · 출금: ${escHtml(getAssetLabel(card.linkedAccount))}</div>
+                <div class="text-[11px] text-gray-500 mt-0.5">${cfYear}년 ${cfMonth}월 청구 · ${cfMonth}월 ${card.payDay}일 결제 · 출금: ${getAssetLabelHtml(card.linkedAccount)}${card.closed ? ` · <span class="text-gray-600 font-bold">해지 ${escHtml(card.closedDate || '')}</span>` : ''}</div>
             </div>
             <button onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600">닫기</button>
         </div>
@@ -2769,9 +2920,9 @@ function cancelCardPreTransferTx(txId, cardId) {
 
 function getBankAccountOptionsHtml(selectedAccId) {
     const selId = resolveToAssetId(selectedAccId);
-    return sortAssetsByOwnerTypeName(
-        db.assets.filter(a => (a.group === 'bank' && a.type !== '선불·상품권' && a.type !== '실물자산') || (a.group === 'debt' && a.type === '마이너스통장'))
-    ).map(b => `<option value="${escHtml(b.id)}" ${b.id === selId ? 'selected' : ''}>${escHtml(getAssetOptionText(b))}</option>`).join('');
+    const rawList = db.assets.filter(a => (a.group === 'bank' && a.type !== '선불·상품권' && a.type !== '실물자산') || (a.group === 'debt' && a.type === '마이너스통장'));
+    return sortAssetsByOwnerTypeName(filterAssetsForSelect(rawList, selId ? [selId] : []))
+        .map(b => `<option value="${escHtml(b.id)}" ${b.id === selId ? 'selected' : ''}>${escHtml(getAssetOptionText(b))}</option>`).join('');
 }
 
 function buildInlineCardPreTransferBoxHtml(prefix, preInfo, defaultDate, defaultAmt) {
@@ -3266,7 +3417,7 @@ function renderCfSelectedDayPanel(entries, dayDues = []) {
         return `
             <div class="bg-white p-3 rounded-xl border border-pink-100 flex flex-wrap justify-between items-center gap-2 text-xs">
                 <div class="space-y-0.5">
-                    <div class="flex items-center gap-1.5 flex-wrap">${badge}<span class="font-bold text-gray-800">${escHtml(e.account)}</span><span class="text-gray-700">${escHtml(e.title)}</span></div>
+                    <div class="flex items-center gap-1.5 flex-wrap">${badge}<span class="font-bold text-gray-800">${e.accountId ? getAssetLabelHtml(e.accountId) : escHtml(e.account)}</span><span class="text-gray-700">${escHtml(e.title)}${e.cardClosed ? '<span class="inline-block text-[9px] px-1 py-0.5 rounded bg-gray-200 text-gray-600 font-bold leading-none whitespace-nowrap align-middle ml-1">해지</span>' : ''}</span></div>
                     <div class="text-[11px] text-gray-400">${escHtml(e.sub)}</div>
                 </div>
                 <div class="flex items-center gap-2 ml-auto">
@@ -3303,8 +3454,8 @@ function renderCfListView(passedEntries) {
                 <tr class="hover:bg-pink-50/30">
                     <td class="py-2.5 px-3 text-gray-500 whitespace-nowrap">${e.date}</td>
                     <td class="py-2.5 px-3 whitespace-nowrap">${badge}</td>
-                    <td class="py-2.5 px-3 font-bold text-gray-700 whitespace-nowrap">${escHtml(e.account)}</td>
-                    <td class="py-2.5 px-3 text-gray-800 min-w-[160px] leading-snug">${escHtml(e.title)} <span class="text-[10px] text-gray-400 ml-1">${escHtml(e.sub)}</span></td>
+                    <td class="py-2.5 px-3 font-bold text-gray-700 whitespace-nowrap">${e.accountId ? getAssetLabelHtml(e.accountId) : escHtml(e.account)}</td>
+                    <td class="py-2.5 px-3 text-gray-800 min-w-[160px] leading-snug">${escHtml(e.title)}${e.cardClosed ? '<span class="inline-block text-[9px] px-1 py-0.5 rounded bg-gray-200 text-gray-600 font-bold leading-none whitespace-nowrap align-middle ml-1">해지</span>' : ''} <span class="text-[10px] text-gray-400 ml-1">${escHtml(e.sub)}</span></td>
                     <td class="py-2.5 px-3 text-right font-bold whitespace-nowrap ${amtColor}">${e.kind === 'in' ? '+' : '-'}${e.amount.toLocaleString()}원</td>
                     <td class="py-2.5 px-3 text-center whitespace-nowrap">${e.sourceType === 'cardEvent' ? `<button onclick="cancelCardEvent('${e.eventId}')" class="px-2 py-0.5 bg-red-50 hover:bg-red-100 rounded text-red-600 font-bold">취소</button>` : '<span class="text-gray-300">-</span>'}</td>
                 </tr>`;
@@ -3328,11 +3479,11 @@ function renderCfListView(passedEntries) {
                         <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
                             <span class="text-[11px] font-bold text-gray-500 whitespace-nowrap">${shortDate}</span>
                             ${badge}
-                            <span class="font-bold text-gray-700 truncate">${escHtml(e.account)}</span>
+                            <span class="font-bold text-gray-700 truncate">${e.accountId ? getAssetLabelHtml(e.accountId) : escHtml(e.account)}</span>
                         </div>
                         <span class="font-bold text-sm shrink-0 whitespace-nowrap ${amtColor}">${e.kind === 'in' ? '+' : '-'}${e.amount.toLocaleString()}원</span>
                     </div>
-                    <div class="text-sm font-bold text-gray-800 leading-snug break-words">${escHtml(e.title)}</div>
+                    <div class="text-sm font-bold text-gray-800 leading-snug break-words">${escHtml(e.title)}${e.cardClosed ? '<span class="inline-block text-[9px] px-1 py-0.5 rounded bg-gray-200 text-gray-600 font-bold leading-none whitespace-nowrap align-middle ml-1">해지</span>' : ''}</div>
                     <div class="flex justify-between items-center gap-2 pt-1.5 border-t border-gray-100">
                         <span class="text-[11px] text-gray-500 truncate">${escHtml(e.sub)}</span>
                         ${e.sourceType === 'cardEvent'
@@ -3654,6 +3805,52 @@ function toggleSettingsAssetGroup(groupKey) {
     renderAssets();
 }
 
+function setSettingsAssetFilter(filter) {
+    settingsAssetFilter = filter;
+    renderAssets();
+}
+
+function populateAssetLinkSelects() {
+    const allBanks = db.assets.filter(a => a.group === 'bank');
+    const allDebts = db.assets.filter(a => a.group === 'debt');
+    const checkingBanks = allBanks.filter(b => b.type !== '선불·상품권' && b.type !== '실물자산' && b.type !== '투자');
+    const minusAccounts = allDebts.filter(d => d.type === '마이너스통장');
+    const baseLinked = [...checkingBanks, ...minusAccounts];
+
+    const editCardId = document.getElementById('editCardId')?.value || '';
+    const editingCard = editCardId ? db.assets.find(a => a.id === editCardId) : null;
+    const allowCardLinkedIds = editingCard ? [resolveToAssetId(editingCard.linkedAccount)] : [];
+    const allowCardPreIds = editingCard ? [resolveToAssetId(editingCard.preTransferFrom)] : [];
+
+    const editDebtId = document.getElementById('editDebtId')?.value || '';
+    const editingDebt = editDebtId ? db.assets.find(a => a.id === editDebtId) : null;
+    const allowDebtLinkedIds = editingDebt ? [resolveToAssetId(editingDebt.linkedAccount)] : [];
+
+    const cardAccSel = document.getElementById('cardLinkedAccount');
+    if (cardAccSel) {
+        const prevCardAcc = cardAccSel.value;
+        const cardLinkedList = sortAssetsByOwnerTypeName(filterAssetsForSelect(baseLinked, allowCardLinkedIds));
+        cardAccSel.innerHTML = cardLinkedList.map(b => `<option value="${escHtml(b.id)}">${escHtml(getAssetOptionText(b))}</option>`).join('') || '<option value="">통장 등록 필요</option>';
+        if (prevCardAcc && cardLinkedList.some(b => b.id === prevCardAcc)) cardAccSel.value = prevCardAcc;
+    }
+
+    const cardPreFromSel = document.getElementById('cardPreTransferFrom');
+    if (cardPreFromSel) {
+        const prevPreFrom = cardPreFromSel.value;
+        const preCandidates = sortAssetsByOwnerTypeName(filterAssetsForSelect(baseLinked.filter(b => b.type !== '현금'), allowCardPreIds));
+        cardPreFromSel.innerHTML = preCandidates.map(b => `<option value="${escHtml(b.id)}">${escHtml(getAssetOptionText(b))}</option>`).join('') || '<option value="">통장 등록 필요</option>';
+        if (prevPreFrom && preCandidates.some(b => b.id === prevPreFrom)) cardPreFromSel.value = prevPreFrom;
+    }
+
+    const debtAccSel = document.getElementById('debtLinkedAccount');
+    if (debtAccSel) {
+        const prevDebtAcc = debtAccSel.value;
+        const debtLinkedList = sortAssetsByOwnerTypeName(filterAssetsForSelect(baseLinked, allowDebtLinkedIds));
+        debtAccSel.innerHTML = debtLinkedList.map(b => `<option value="${escHtml(b.id)}">${escHtml(getAssetOptionText(b))}</option>`).join('') || '<option value="">통장 등록 필요</option>';
+        if (prevDebtAcc && debtLinkedList.some(b => b.id === prevDebtAcc)) debtAccSel.value = prevDebtAcc;
+    }
+}
+
 function groupAssetsByOwner(sortedList) {
     const map = {};
     const order = [];
@@ -3676,35 +3873,35 @@ function renderAssets() {
         el.value = db.users.includes(prev) ? prev : (db.config.defaultUser || db.users[0]);
     });
 
-    const banks = sortAssetsByOwnerTypeName(db.assets.filter(a => a.group === 'bank'));
-    const cards = sortAssetsByOwnerTypeName(db.assets.filter(a => a.group === 'card'));
-    const debts = sortAssetsByOwnerTypeName(db.assets.filter(a => a.group === 'debt'));
+    const allAssets = db.assets || [];
+    const activeCnt = allAssets.filter(a => !a.closed).length;
+    const closedCnt = allAssets.filter(a => !!a.closed).length;
+    const filterLabelMap = {
+        active: `사용 중 (${activeCnt})`,
+        closed: `해지(보관) (${closedCnt})`,
+        all: `전체 (${allAssets.length})`
+    };
+    ['active', 'closed', 'all'].forEach(f => {
+        const btn = document.getElementById('settingsAssetFilter-' + f);
+        if (!btn) return;
+        btn.textContent = filterLabelMap[f];
+        btn.className = (f === settingsAssetFilter)
+            ? 'px-2.5 py-1 rounded-lg text-xs font-bold bg-blue-100 text-blue-900 shadow-sm whitespace-nowrap'
+            : 'px-2.5 py-1 rounded-lg text-xs font-bold text-gray-500 whitespace-nowrap';
+    });
 
-    const checkingBanks = banks.filter(b => b.type !== '선불·상품권' && b.type !== '실물자산' && b.type !== '투자');
-    const minusAccounts = debts.filter(d => d.type === '마이너스통장');
+    const matchAssetFilter = (a) => {
+        if (settingsAssetFilter === 'active') return !a.closed;
+        if (settingsAssetFilter === 'closed') return !!a.closed;
+        return true;
+    };
+    const emptyMsg = settingsAssetFilter === 'closed' ? '해지(보관)된 항목이 없습니다.' : '등록된 항목이 없습니다.';
 
-    const cardLinkedList = sortAssetsByOwnerTypeName([...checkingBanks, ...minusAccounts]);
-    const cardLinkedOpts = cardLinkedList.map(b => `<option value="${escHtml(b.id)}">${escHtml(getAssetOptionText(b))}</option>`).join('') || '<option value="">통장 등록 필요</option>';
-    const debtLinkedOpts = cardLinkedList.map(b => `<option value="${escHtml(b.id)}">${escHtml(getAssetOptionText(b))}</option>`).join('') || '<option value="">통장 등록 필요</option>';
+    const banks = sortAssetsByOwnerTypeName(allAssets.filter(a => a.group === 'bank' && matchAssetFilter(a)));
+    const cards = sortAssetsByOwnerTypeName(allAssets.filter(a => a.group === 'card' && matchAssetFilter(a)));
+    const debts = sortAssetsByOwnerTypeName(allAssets.filter(a => a.group === 'debt' && matchAssetFilter(a)));
 
-    const cardAccSel = document.getElementById('cardLinkedAccount');
-    const prevCardAcc = cardAccSel.value;
-    cardAccSel.innerHTML = cardLinkedOpts;
-    if (prevCardAcc && cardLinkedList.some(b => b.id === prevCardAcc)) cardAccSel.value = prevCardAcc;
-
-    const cardPreFromSel = document.getElementById('cardPreTransferFrom');
-    if (cardPreFromSel) {
-        const prevPreFrom = cardPreFromSel.value;
-        const preCandidates = cardLinkedList.filter(b => b.type !== '현금');
-        cardPreFromSel.innerHTML = preCandidates.map(b => `<option value="${escHtml(b.id)}">${escHtml(getAssetOptionText(b))}</option>`).join('') || '<option value="">통장 등록 필요</option>';
-        if (prevPreFrom && preCandidates.some(b => b.id === prevPreFrom)) cardPreFromSel.value = prevPreFrom;
-    }
-
-    const debtAccSel = document.getElementById('debtLinkedAccount');
-    const prevDebtAcc = debtAccSel.value;
-    debtAccSel.innerHTML = debtLinkedOpts;
-    if (prevDebtAcc && cardLinkedList.some(b => b.id === prevDebtAcc)) debtAccSel.value = prevDebtAcc;
-
+    populateAssetLinkSelects();
     toggleCardFields();
     toggleCardPerfFields();
     updateCardPreTransferPreview();
@@ -3715,7 +3912,7 @@ function renderAssets() {
     if (bankWrap) {
         const groups = groupAssetsByOwner(banks);
         if (groups.length === 0) {
-            bankWrap.innerHTML = `<div class="bg-white p-6 rounded-2xl border border-blue-200 text-center text-xs text-gray-400">등록된 자산이 없습니다.</div>`;
+            bankWrap.innerHTML = `<div class="bg-white p-6 rounded-2xl border border-blue-200 text-center text-xs text-gray-400">${emptyMsg}</div>`;
         } else {
             bankWrap.innerHTML = groups.map(g => {
                 const gKey = 'bank_' + g.owner;
@@ -3736,11 +3933,14 @@ function renderAssets() {
                             </thead>
                             <tbody class="divide-y divide-gray-100">
                                 ${g.items.map(b => `
-                                    <tr class="hover:bg-blue-50/30">
+                                    <tr class="hover:bg-blue-50/30 ${b.closed ? 'opacity-60 bg-gray-50/70' : ''}">
                                         <td class="py-2.5 px-4 whitespace-nowrap"><span class="px-2 py-0.5 bg-blue-50 text-blue-800 rounded font-bold">${escHtml(b.type)}</span></td>
-                                        <td class="py-2.5 px-4 font-bold text-gray-800 whitespace-nowrap">${escHtml(b.name)}</td>
+                                        <td class="py-2.5 px-4 font-bold text-gray-800 whitespace-nowrap">${escHtml(b.name)}${getClosedBadgeHtml(b)}${b.closed && b.closedDate ? `<span class="text-[10px] text-gray-400 font-normal ml-1">${escHtml(b.closedDate)}</span>` : ''}</td>
                                         <td class="py-2.5 px-4 text-right font-bold whitespace-nowrap">${Number(b.initBalance).toLocaleString()}원</td>
                                         <td class="py-2.5 px-4 text-right space-x-1 whitespace-nowrap">
+                                            ${b.closed
+                                                ? `<button onclick="reopenAsset('${b.id}')" class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded font-bold">복구</button>`
+                                                : `<button onclick="openCloseAssetModal('${b.id}')" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded font-bold">해지</button>`}
                                             <button onclick="startEditBank('${b.id}')" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded font-bold">수정</button>
                                             <button onclick="deleteAsset('${b.id}')" class="px-2.5 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded font-bold">삭제</button>
                                         </td>
@@ -3750,15 +3950,19 @@ function renderAssets() {
                     </div>
                     <div class="md:hidden border-t border-blue-100 p-3 space-y-2 bg-blue-50/20">
                         ${g.items.map(b => `
-                            <div class="bg-white p-3 rounded-xl border border-blue-100 space-y-1.5 text-xs">
+                            <div class="bg-white p-3 rounded-xl border border-blue-100 space-y-1.5 text-xs ${b.closed ? 'opacity-60 bg-gray-50/70' : ''}">
                                 <div class="flex justify-between items-center gap-2">
-                                    <div class="flex items-center gap-1.5 min-w-0">
+                                    <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
                                         <span class="px-1.5 py-0.5 bg-blue-50 text-blue-800 rounded font-bold text-[10px] shrink-0 whitespace-nowrap">${escHtml(b.type)}</span>
-                                        <span class="font-bold text-sm text-gray-800 truncate">${escHtml(b.name)}</span>
+                                        <span class="font-bold text-sm text-gray-800 truncate">${escHtml(b.name)}${getClosedBadgeHtml(b)}</span>
+                                        ${b.closed && b.closedDate ? `<span class="text-[10px] text-gray-400">${escHtml(b.closedDate)}</span>` : ''}
                                     </div>
                                     <span class="font-bold text-sm text-gray-800 shrink-0 whitespace-nowrap">${Number(b.initBalance).toLocaleString()}원</span>
                                 </div>
                                 <div class="flex justify-end gap-1.5 pt-1 border-t border-gray-100">
+                                    ${b.closed
+                                        ? `<button onclick="reopenAsset('${b.id}')" class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 rounded-lg font-bold text-[11px] text-emerald-700">복구</button>`
+                                        : `<button onclick="openCloseAssetModal('${b.id}')" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 rounded-lg font-bold text-[11px] text-amber-800">해지</button>`}
                                     <button onclick="startEditBank('${b.id}')" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-[11px] text-gray-700">수정</button>
                                     <button onclick="deleteAsset('${b.id}')" class="px-2.5 py-1 bg-red-50 hover:bg-red-100 rounded-lg font-bold text-[11px] text-red-600">삭제</button>
                                 </div>
@@ -3789,13 +3993,13 @@ function renderAssets() {
     if (cardWrap) {
         const groups = groupAssetsByOwner(cards);
         if (groups.length === 0) {
-            cardWrap.innerHTML = `<div class="bg-white p-6 rounded-2xl border border-blue-200 text-center text-xs text-gray-400">등록된 카드가 없습니다.</div>`;
+            cardWrap.innerHTML = `<div class="bg-white p-6 rounded-2xl border border-blue-200 text-center text-xs text-gray-400">${emptyMsg}</div>`;
         } else {
             cardWrap.innerHTML = groups.map(g => {
                 const gKey = 'card_' + g.owner;
                 const escKey = gKey.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
                 const isOpen = !!settingsAssetExpanded[gKey];
-                const trackedCnt = g.items.filter(c => c.trackPerf !== false).length;
+                const trackedCnt = g.items.filter(c => !c.closed && c.trackPerf !== false).length;
 
                 const bodyHtml = isOpen ? `
                     <div class="hidden md:block border-t border-blue-100 overflow-x-auto">
@@ -3819,17 +4023,20 @@ function renderAssets() {
                                         ? `<span class="font-bold text-gray-800">${Number(c.targetSpend || 0).toLocaleString()}원</span> <span class="text-[10px] text-gray-400">(${perfText})</span>`
                                         : `<span class="text-[11px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-500">실적 미관리</span>`;
                                     return `
-                                    <tr class="hover:bg-blue-50/30">
+                                    <tr class="hover:bg-blue-50/30 ${c.closed ? 'opacity-60 bg-gray-50/70' : ''}">
                                         <td class="py-2.5 px-4 whitespace-nowrap"><span class="px-2 py-0.5 ${c.type==='신용카드'?'bg-pink-50 text-pink-800':'bg-green-50 text-green-800'} rounded font-bold">${escHtml(c.type)}</span></td>
-                                        <td class="py-2.5 px-4 font-bold text-gray-800 whitespace-nowrap">${escHtml(c.name)}</td>
+                                        <td class="py-2.5 px-4 font-bold text-gray-800 whitespace-nowrap">${escHtml(c.name)}${getClosedBadgeHtml(c)}${c.closed && c.closedDate ? `<span class="text-[10px] text-gray-400 font-normal ml-1">${escHtml(c.closedDate)}</span>` : ''}</td>
                                         <td class="py-2.5 px-4 text-gray-600 whitespace-nowrap">
-                                            <div>${escHtml(getAssetLabel(c.linkedAccount))}</div>
-                                            ${preInfo ? `<div class="text-[10px] text-indigo-700 font-bold mt-0.5">사전: ${escHtml(getAssetLabel(preInfo.fromId))} →</div>` : ''}
+                                            <div>${getAssetLabelHtml(c.linkedAccount)}</div>
+                                            ${preInfo ? `<div class="text-[10px] text-indigo-700 font-bold mt-0.5">사전: ${getAssetLabelHtml(preInfo.fromId)} →</div>` : ''}
                                         </td>
                                         <td class="py-2.5 px-4 font-bold text-blue-900 whitespace-nowrap">${c.type==='신용카드'?`매월 ${c.payDay}일`:'-'}</td>
                                         <td class="py-2.5 px-4 text-gray-700 whitespace-nowrap">${c.type==='신용카드'?`${c.startMonthType} ${c.startDay}일 ~ ${c.endMonthType} ${c.endDay===31?'말일':c.endDay+'일'}`:'사용 즉시 출금'}</td>
                                         <td class="py-2.5 px-4 text-right whitespace-nowrap">${trackHtml}</td>
                                         <td class="py-2.5 px-4 text-right space-x-1 whitespace-nowrap">
+                                            ${c.closed
+                                                ? `<button onclick="reopenAsset('${c.id}')" class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded font-bold">복구</button>`
+                                                : `<button onclick="openCloseAssetModal('${c.id}')" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded font-bold">해지</button>`}
                                             <button onclick="startEditCard('${c.id}')" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded font-bold">수정</button>
                                             <button onclick="deleteAsset('${c.id}')" class="px-2.5 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded font-bold">삭제</button>
                                         </td>
@@ -3849,20 +4056,24 @@ function renderAssets() {
                                 ? `목표 실적: <b class="text-gray-700">${Number(c.targetSpend || 0).toLocaleString()}원</b> <span class="text-gray-400">(${perfText})</span>`
                                 : `실적 관리: <span class="text-gray-400">지출 분석에서 숨김</span>`;
                             return `
-                            <div class="bg-white p-3 rounded-xl border border-blue-100 space-y-1.5 text-xs">
+                            <div class="bg-white p-3 rounded-xl border border-blue-100 space-y-1.5 text-xs ${c.closed ? 'opacity-60 bg-gray-50/70' : ''}">
                                 <div class="flex justify-between items-center gap-2">
-                                    <div class="flex items-center gap-1.5 min-w-0">
+                                    <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
                                         <span class="px-1.5 py-0.5 ${c.type==='신용카드'?'bg-pink-50 text-pink-800':'bg-green-50 text-green-800'} rounded font-bold text-[10px] shrink-0 whitespace-nowrap">${escHtml(c.type)}</span>
-                                        <span class="font-bold text-sm text-gray-800 truncate">${escHtml(c.name)}</span>
+                                        <span class="font-bold text-sm text-gray-800 truncate">${escHtml(c.name)}${getClosedBadgeHtml(c)}</span>
+                                        ${c.closed && c.closedDate ? `<span class="text-[10px] text-gray-400">${escHtml(c.closedDate)}</span>` : ''}
                                     </div>
                                     <span class="font-bold text-blue-900 text-[11px] shrink-0 whitespace-nowrap">${c.type==='신용카드'?`매월 ${c.payDay}일 결제`:'체크카드'}</span>
                                 </div>
                                 <div class="text-[11px] text-gray-500 space-y-0.5">
-                                    <div>출금: <b class="text-gray-700">${escHtml(getAssetLabel(c.linkedAccount))}</b> · ${periodTxt}</div>
-                                    ${preInfo ? `<div class="text-indigo-700 font-bold">사전이체: ${escHtml(getAssetLabel(preInfo.fromId))} → ${escHtml(getAssetLabel(preInfo.targetId))}</div>` : ''}
+                                    <div>출금: <b class="text-gray-700">${getAssetLabelHtml(c.linkedAccount)}</b> · ${periodTxt}</div>
+                                    ${preInfo ? `<div class="text-indigo-700 font-bold">사전이체: ${getAssetLabelHtml(preInfo.fromId)} → ${getAssetLabelHtml(preInfo.targetId)}</div>` : ''}
                                     <div>${trackLine}</div>
                                 </div>
                                 <div class="flex justify-end gap-1.5 pt-1 border-t border-gray-100">
+                                    ${c.closed
+                                        ? `<button onclick="reopenAsset('${c.id}')" class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 rounded-lg font-bold text-[11px] text-emerald-700">복구</button>`
+                                        : `<button onclick="openCloseAssetModal('${c.id}')" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 rounded-lg font-bold text-[11px] text-amber-800">해지</button>`}
                                     <button onclick="startEditCard('${c.id}')" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-[11px] text-gray-700">수정</button>
                                     <button onclick="deleteAsset('${c.id}')" class="px-2.5 py-1 bg-red-50 hover:bg-red-100 rounded-lg font-bold text-[11px] text-red-600">삭제</button>
                                 </div>
@@ -3894,7 +4105,7 @@ function renderAssets() {
     if (debtWrap) {
         const groups = groupAssetsByOwner(debts);
         if (groups.length === 0) {
-            debtWrap.innerHTML = `<div class="bg-white p-6 rounded-2xl border border-blue-200 text-center text-xs text-gray-400">등록된 부채가 없습니다.</div>`;
+            debtWrap.innerHTML = `<div class="bg-white p-6 rounded-2xl border border-blue-200 text-center text-xs text-gray-400">${emptyMsg}</div>`;
         } else {
             const formatDebtInitHtml = (d) => {
                 const raw = Number(d.initBalance) || 0;
@@ -3929,12 +4140,15 @@ function renderAssets() {
                             </thead>
                             <tbody class="divide-y divide-gray-100">
                                 ${g.items.map(d => `
-                                    <tr class="hover:bg-blue-50/30">
+                                    <tr class="hover:bg-blue-50/30 ${d.closed ? 'opacity-60 bg-gray-50/70' : ''}">
                                         <td class="py-2.5 px-4 whitespace-nowrap"><span class="px-2 py-0.5 bg-orange-50 text-orange-800 rounded font-bold">${escHtml(d.type)}</span></td>
-                                        <td class="py-2.5 px-4 font-bold text-gray-800 whitespace-nowrap">${escHtml(d.name)}</td>
-                                        <td class="py-2.5 px-4 text-gray-600 whitespace-nowrap">${escHtml(getAssetLabel(d.linkedAccount))}</td>
+                                        <td class="py-2.5 px-4 font-bold text-gray-800 whitespace-nowrap">${escHtml(d.name)}${getClosedBadgeHtml(d)}${d.closed && d.closedDate ? `<span class="text-[10px] text-gray-400 font-normal ml-1">${escHtml(d.closedDate)}</span>` : ''}</td>
+                                        <td class="py-2.5 px-4 text-gray-600 whitespace-nowrap">${getAssetLabelHtml(d.linkedAccount)}</td>
                                         <td class="py-2.5 px-4 text-right font-bold whitespace-nowrap">${formatDebtInitHtml(d)}</td>
                                         <td class="py-2.5 px-4 text-right space-x-1 whitespace-nowrap">
+                                            ${d.closed
+                                                ? `<button onclick="reopenAsset('${d.id}')" class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded font-bold">복구</button>`
+                                                : `<button onclick="openCloseAssetModal('${d.id}')" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded font-bold">해지</button>`}
                                             <button onclick="startEditDebt('${d.id}')" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded font-bold">수정</button>
                                             <button onclick="deleteAsset('${d.id}')" class="px-2.5 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded font-bold">삭제</button>
                                         </td>
@@ -3944,17 +4158,21 @@ function renderAssets() {
                     </div>
                     <div class="md:hidden border-t border-blue-100 p-3 space-y-2 bg-blue-50/20">
                         ${g.items.map(d => `
-                            <div class="bg-white p-3 rounded-xl border border-blue-100 space-y-1.5 text-xs">
+                            <div class="bg-white p-3 rounded-xl border border-blue-100 space-y-1.5 text-xs ${d.closed ? 'opacity-60 bg-gray-50/70' : ''}">
                                 <div class="flex justify-between items-center gap-2">
-                                    <div class="flex items-center gap-1.5 min-w-0">
+                                    <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
                                         <span class="px-1.5 py-0.5 bg-orange-50 text-orange-800 rounded font-bold text-[10px] shrink-0 whitespace-nowrap">${escHtml(d.type)}</span>
-                                        <span class="font-bold text-sm text-gray-800 truncate">${escHtml(d.name)}</span>
+                                        <span class="font-bold text-sm text-gray-800 truncate">${escHtml(d.name)}${getClosedBadgeHtml(d)}</span>
+                                        ${d.closed && d.closedDate ? `<span class="text-[10px] text-gray-400">${escHtml(d.closedDate)}</span>` : ''}
                                     </div>
                                     <span class="font-bold text-sm shrink-0 whitespace-nowrap">${formatDebtInitHtml(d)}</span>
                                 </div>
                                 <div class="flex justify-between items-center pt-1 border-t border-gray-100 gap-2">
-                                    <span class="text-[11px] text-gray-500 truncate">연결: <b class="text-gray-700">${escHtml(getAssetLabel(d.linkedAccount))}</b></span>
+                                    <span class="text-[11px] text-gray-500 truncate">연결: <b class="text-gray-700">${getAssetLabelHtml(d.linkedAccount)}</b></span>
                                     <div class="flex gap-1.5 shrink-0">
+                                        ${d.closed
+                                            ? `<button onclick="reopenAsset('${d.id}')" class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 rounded-lg font-bold text-[11px] text-emerald-700">복구</button>`
+                                            : `<button onclick="openCloseAssetModal('${d.id}')" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 rounded-lg font-bold text-[11px] text-amber-800">해지</button>`}
                                         <button onclick="startEditDebt('${d.id}')" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-[11px] text-gray-700">수정</button>
                                         <button onclick="deleteAsset('${d.id}')" class="px-2.5 py-1 bg-red-50 hover:bg-red-100 rounded-lg font-bold text-[11px] text-red-600">삭제</button>
                                     </div>
@@ -3990,7 +4208,7 @@ function saveBankAsset() {
     if (editId) {
         const item = db.assets.find(a => a.id === editId);
         if (item) Object.assign(item, { owner, type, name, initBalance });
-    } else db.assets.push({ id: 'B_' + Date.now(), group: 'bank', owner, type, name, initBalance });
+    } else db.assets.push({ id: 'B_' + Date.now(), group: 'bank', owner, type, name, initBalance, closed: false, closedDate: '' });
     settingsAssetExpanded['bank_' + owner] = true;
     resetBankForm(); saveDb();
 }
@@ -4010,6 +4228,7 @@ function resetBankForm() {
 
 function saveCardAsset() {
     const editId = document.getElementById('editCardId').value, name = document.getElementById('cardName').value.trim();
+    const existingCard = editId ? db.assets.find(a => a.id === editId) : null;
     const owner = document.getElementById('cardOwner')?.value || db.users[0];
     const cardType = document.getElementById('cardType').value;
     const linkedAccount = document.getElementById('cardLinkedAccount').value;
@@ -4017,10 +4236,13 @@ function saveCardAsset() {
     const perfBasis = document.getElementById('cardPerfBasis')?.value || 'calendar';
     if (!name) return alert('카드 이름을 입력해 주세요.');
 
-    const usePreTransfer = (cardType === '신용카드') && !!document.getElementById('cardUsePreTransfer')?.checked;
-    let preTransferFrom = '';
-    if (usePreTransfer) {
-        preTransferFrom = document.getElementById('cardPreTransferFrom')?.value || '';
+    const preChkEl = document.getElementById('cardUsePreTransfer');
+    const preFromEl = document.getElementById('cardPreTransferFrom');
+    const usePreTransfer = (cardType === '신용카드')
+        ? (preChkEl ? !!preChkEl.checked : !!(existingCard && existingCard.usePreTransfer))
+        : false;
+    let preTransferFrom = preFromEl ? (preFromEl.value || '') : (existingCard ? (existingCard.preTransferFrom || '') : '');
+    if (usePreTransfer && preChkEl) {
         if (!preTransferFrom) return alert('사전이체 원천 계좌를 선택해 주세요.');
         if (preTransferFrom === linkedAccount) return alert('사전이체 원천 계좌와 연결 출금 계좌는 서로 다르게 선택해 주세요.');
     }
@@ -4029,13 +4251,15 @@ function saveCardAsset() {
         id: editId || ('C_' + Date.now()), group: 'card', owner, type: cardType, name,
         linkedAccount,
         usePreTransfer,
-        preTransferFrom,
+        preTransferFrom: usePreTransfer ? preTransferFrom : '',
         trackPerf,
         targetSpend: parseCommaNumber(document.getElementById('cardTargetSpend').value),
         perfBasis,
         payDay: Number(document.getElementById('cardPayDay').value) || 25, startMonthType: document.getElementById('cardStartMonthType').value,
         startDay: Number(document.getElementById('cardStartDay').value) || 1, endMonthType: document.getElementById('cardEndMonthType').value,
-        endDay: Number(document.getElementById('cardEndDay').value) || 31, revolving: parseCommaNumber(document.getElementById('cardRevolving').value)
+        endDay: Number(document.getElementById('cardEndDay').value) || 31, revolving: parseCommaNumber(document.getElementById('cardRevolving').value),
+        closed: existingCard ? !!existingCard.closed : false,
+        closedDate: existingCard ? (existingCard.closedDate || '') : ''
     };
     if (editId) {
         const idx = db.assets.findIndex(a => a.id === editId);
@@ -4047,6 +4271,7 @@ function saveCardAsset() {
 function startEditCard(id) {
     const c = db.assets.find(a => a.id === id); if (!c) return;
     document.getElementById('editCardId').value = c.id;
+    populateAssetLinkSelects();
     if (document.getElementById('cardOwner')) document.getElementById('cardOwner').value = c.owner || db.users[0];
     if (document.getElementById('cardTrackPerf')) document.getElementById('cardTrackPerf').checked = (c.trackPerf !== false);
     toggleCardPerfFields();
@@ -4077,6 +4302,7 @@ function resetCardForm() {
     toggleCardPreTransferFields(false);
     document.getElementById('cardRevolving').value = '0';
     document.getElementById('cardFormTitle').textContent = '신용 · 체크카드 신규 등록'; document.getElementById('cardSubmitBtn').textContent = '카드 설정 저장하기'; document.getElementById('cardCancelBtn').classList.add('hidden');
+    populateAssetLinkSelects();
 }
 
 function saveDebtAsset() {
@@ -4091,13 +4317,14 @@ function saveDebtAsset() {
     if (editId) {
         const item = db.assets.find(a => a.id === editId);
         if (item) Object.assign(item, { owner, type, name, initBalance, linkedAccount });
-    } else db.assets.push({ id: 'D_' + Date.now(), group: 'debt', owner, type, name, initBalance, linkedAccount });
+    } else db.assets.push({ id: 'D_' + Date.now(), group: 'debt', owner, type, name, initBalance, linkedAccount, closed: false, closedDate: '' });
     settingsAssetExpanded['debt_' + owner] = true;
     resetDebtForm(); saveDb();
 }
 function startEditDebt(id) {
     const d = db.assets.find(a => a.id === id); if (!d) return;
     document.getElementById('editDebtId').value = d.id;
+    populateAssetLinkSelects();
     if (document.getElementById('debtOwner')) document.getElementById('debtOwner').value = d.owner || db.users[0];
     document.getElementById('debtType').value = d.type;
     toggleDebtSignField();
@@ -4116,10 +4343,118 @@ function resetDebtForm() {
     if (signEl) signEl.value = 'minus';
     toggleDebtSignField();
     document.getElementById('debtFormTitle').textContent = '대출 · 마이너스통장 신규 등록'; document.getElementById('debtSubmitBtn').textContent = '부채 저장하기'; document.getElementById('debtCancelBtn').classList.add('hidden');
+    populateAssetLinkSelects();
 }
+
+function openCloseAssetModal(id) {
+    const item = db.assets.find(a => a.id === id);
+    if (!item || item.closed) return;
+    const warnings = getAssetClosureWarnings(item);
+    const todayStr = formatYMD(new Date());
+    const warnHtml = warnings.length > 0
+        ? `<div class="bg-amber-50 border border-amber-300 rounded-2xl p-3 space-y-1.5 text-xs">
+               <div class="font-bold text-amber-900">해지 전 확인 권장 항목 (${warnings.length}건)</div>
+               <ul class="list-disc pl-4 space-y-1 text-[11px] text-amber-900/90">
+                   ${warnings.map(w => `<li>${escHtml(w)}</li>`).join('')}
+               </ul>
+               <p class="text-[11px] text-amber-800 pt-1 border-t border-amber-200">위 항목이 남아 있어도 해지 처리는 가능하지만, 잔액·정기지출·연결계좌를 먼저 정리하시는 것을 권장합니다.</p>
+           </div>`
+        : `<div class="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 text-[11px] text-emerald-800 font-bold">
+               연결된 활성 정기지출·계좌 및 남은 잔액·미정산 대금이 없습니다. 안전하게 해지할 수 있습니다.
+           </div>`;
+    const perfNote = (item.group === 'card' && item.trackPerf !== false)
+        ? `<div class="text-[11px] text-blue-800 bg-blue-50 border border-blue-100 rounded-xl px-3 py-2">해지 시 <b>[지출 분석] 카드 실적 관리</b>가 자동으로 해제됩니다.</div>`
+        : '';
+
+    openCustomModal(`
+        <div class="flex justify-between items-start gap-2 border-b border-amber-100 pb-3">
+            <div>
+                <h3 class="title-font text-lg text-amber-900">자산·카드 해지(보관)</h3>
+                <p class="text-xs text-gray-600 mt-0.5">[${escHtml(item.owner || '')}] <b>${escHtml(item.name)}</b> <span class="text-gray-400">(${escHtml(item.type)})</span></p>
+            </div>
+            <button type="button" onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600">닫기</button>
+        </div>
+        ${warnHtml}
+        ${perfNote}
+        <div class="space-y-2 text-xs">
+            <label class="block font-bold text-gray-600">해지일 기록</label>
+            <div class="flex items-center gap-2">
+                <input type="date" id="closeAssetDateInput" value="${todayStr}" class="flex-1 p-2 border border-gray-300 rounded-xl font-bold">
+                <button type="button" onclick="document.getElementById('closeAssetDateInput').value=formatYMD(new Date())" class="px-3 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl font-bold whitespace-nowrap">오늘</button>
+            </div>
+            <p class="text-[11px] text-gray-400">해지 후에도 과거 가계부·정산 내역은 그대로 보존되며, 새 입력 드롭다운에서만 숨겨집니다. 언제든 [복구]할 수 있습니다.</p>
+        </div>
+        <div class="flex justify-end gap-2 pt-2 border-t border-gray-100">
+            <button type="button" onclick="closeCustomModal()" class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs">취소</button>
+            <button type="button" onclick="confirmCloseAsset('${item.id.replace(/'/g, "\\'")}')" class="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-xl text-xs shadow-sm">해지(보관) 처리</button>
+        </div>`);
+}
+
+function confirmCloseAsset(id) {
+    const item = db.assets.find(a => a.id === id);
+    if (!item) return;
+    item.closed = true;
+    item.closedDate = document.getElementById('closeAssetDateInput')?.value || formatYMD(new Date());
+    if (item.group === 'card') {
+        item.trackPerf = false;
+    }
+    closeCustomModal();
+    saveDb();
+}
+
+function reopenAsset(id) {
+    const item = db.assets.find(a => a.id === id);
+    if (!item || !item.closed) return;
+    const extra = item.group === 'card'
+        ? '\n\n(실적 관리가 필요하면 복구 후 [수정]에서 다시 체크해 주세요.)'
+        : '';
+    if (!confirm(`'[${item.owner || ''}] ${item.name}' 항목을 다시 [사용 중] 상태로 복구하시겠습니까?${extra}`)) return;
+    item.closed = false;
+    item.closedDate = '';
+    saveDb();
+}
+
+function executeDeleteAssetForce(id) {
+    const item = db.assets.find(a => a.id === id);
+    if (!item) return;
+    if (!confirm(`정말 삭제하시겠습니까?\n과거 내역에 '${item.name}' 대신 내부 ID(${item.id})가 표시되며 통계 집계가 달라질 수 있습니다.`)) return;
+    db.assets = db.assets.filter(a => a.id !== id);
+    closeCustomModal();
+    saveDb();
+}
+
 function deleteAsset(id) {
     const item = db.assets.find(a => a.id === id);
-    if (item && confirm(`'[${item.owner || ''}] ${item.name}' 항목을 삭제하시겠습니까?`)) { db.assets = db.assets.filter(a => a.id !== id); saveDb(); }
+    if (!item) return;
+    const refs = getAssetReferenceCounts(id);
+    const hasRefs = refs.txCount > 0 || refs.evCount > 0 || refs.atAllCount > 0 ||
+        refs.linkedActiveCards.length > 0 || refs.linkedActiveDebts.length > 0;
+
+    if (!hasRefs) {
+        if (confirm(`'[${item.owner || ''}] ${item.name}' 항목을 삭제하시겠습니까?`)) {
+            db.assets = db.assets.filter(a => a.id !== id);
+            saveDb();
+        }
+        return;
+    }
+
+    const escId = item.id.replace(/'/g, "\\'");
+    const refParts = [];
+    if (refs.txCount > 0) refParts.push(`가계부 내역 ${refs.txCount}건`);
+    if (refs.evCount > 0) refParts.push(`카드 정산·선결제·상환 ${refs.evCount}건`);
+    if (refs.atAllCount > 0) refParts.push(`정기 지출 ${refs.atAllCount}건`);
+    if (refs.linkedActiveCards.length > 0) refParts.push(`연결 카드 ${refs.linkedActiveCards.length}장`);
+    if (refs.linkedActiveDebts.length > 0) refParts.push(`연결 대출·부채 ${refs.linkedActiveDebts.length}건`);
+
+    openCustomModal(`
+        <h3 class="title-font text-lg text-rose-700">삭제 대신 [해지]를 권장합니다</h3>
+        <p class="text-xs text-gray-600 leading-relaxed"><b>[${escHtml(item.owner || '')}] ${escHtml(item.name)}</b> 항목은 아래 기록에서 사용 중입니다. 삭제하면 과거 이름이 내부 ID로 깨지고 집계·청구 계산이 어긋날 수 있습니다.</p>
+        <div class="bg-rose-50 border border-rose-200 rounded-xl p-3 text-xs text-rose-800 font-bold">${refParts.join(' · ')}</div>
+        <div class="flex flex-wrap justify-end gap-2 pt-2">
+            <button type="button" onclick="closeCustomModal()" class="px-3.5 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs">취소</button>
+            <button type="button" onclick="executeDeleteAssetForce('${escId}')" class="px-3.5 py-2 bg-white hover:bg-red-50 border border-red-200 text-red-600 font-bold rounded-xl text-xs">그래도 삭제</button>
+            ${!item.closed ? `<button type="button" onclick="closeCustomModal(); openCloseAssetModal('${escId}');" class="px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-xl text-xs shadow-sm">해지(보관)로 전환</button>` : ''}
+        </div>`);
 }
 
 function renderAnniversaries() {

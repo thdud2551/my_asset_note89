@@ -1,5 +1,5 @@
 // =========================================================
-// [5. 자산 현황] 전용 모듈 (5개 자산 그룹 · 마통 자동전환 · 카드 일시불/할부 분리 관리)
+// [5. 자산 현황] 전용 모듈 (5개 자산 그룹 · 마통 자동전환 · 카드 일시불/할부 · 리볼빙 상환 차감 · 해지 자산 관리)
 // =========================================================
 let asset5TrendMode = '6m'; // '6m' | 'year'
 let asset5ExpandedBank = {}; // key: 'cash' | 'voucher' | 'saving' | 'invest' | 'real'
@@ -61,7 +61,9 @@ function computeActiveInstallmentsAsOf(asOfDate, isLiveSnapshot) {
         const totalAmt = Number(t.amount) || 0;
         if (totalAmt <= 0) return;
 
-        const firstBill = findFirstBillingYMForTx(card, t.date);
+        const firstBill = (typeof getEffectiveFirstBillingYMForTx === 'function')
+            ? getEffectiveFirstBillingYMForTx(card, t).firstBill
+            : findFirstBillingYMForTx(card, t.date);
         const base = Math.floor(totalAmt / months);
         const rem = totalAmt - (base * months);
 
@@ -132,7 +134,7 @@ function computeActiveInstallmentsAsOf(asOfDate, isLiveSnapshot) {
     return { items, cardRemainMap };
 }
 
-function computeAssetSnapshotAsOf(asOfDate) {
+function computeAssetSnapshotAsOf(asOfDate, ignoreUserFilter = false) {
     const todayStr = formatYMD(new Date());
     const isLiveSnapshot = (asOfDate >= todayStr);
 
@@ -222,6 +224,12 @@ function computeAssetSnapshotAsOf(asOfDate) {
             if (card && card.type === '신용카드') {
                 cardUnpaidMap[card.id] = Math.max(0, (cardUnpaidMap[card.id] || 0) - amt);
             }
+        } else if (ev.type === 'revolving_repay') {
+            // 리볼빙 수시 상환 원금은 card.revolving에 이미 차감되어 있으므로 출금 통장 잔액만 차감
+            const principalAmt = Number(ev.principalAmount !== undefined ? ev.principalAmount : ev.amount) || 0;
+            if (!isFutureEvent && principalAmt > 0) {
+                applyAccountDelta(fromId, -principalAmt);
+            }
         }
     });
 
@@ -241,7 +249,7 @@ function computeAssetSnapshotAsOf(asOfDate) {
     const groupTotals = { cash: 0, voucher: 0, saving: 0, invest: 0, real: 0 };
 
     (db.assets || []).forEach(a => {
-        if (!matchesGlobalUser(a.owner)) return;
+        if (!ignoreUserFilter && !matchesGlobalUser(a.owner)) return;
         if (a.group === 'bank') {
             const costBasis = bankCostMap[a.id] || 0;
             const isValuable = (a.type === '투자' || a.type === '실물자산');
@@ -285,7 +293,9 @@ function computeAssetSnapshotAsOf(asOfDate) {
         }
     });
 
-    const installmentItems = instSummary.items.filter(it => matchesGlobalUser(it.card.owner));
+    const installmentItems = ignoreUserFilter
+        ? instSummary.items
+        : instSummary.items.filter(it => matchesGlobalUser(it.card.owner));
 
     bankItems.sort(sortByOwnerTypeName);
     debtItems.sort(sortByOwnerTypeName);
@@ -306,6 +316,25 @@ function computeAssetSnapshotAsOf(asOfDate) {
 // =========================================================
 // [5. 자산 현황] 화면 렌더링 & 아코디언 토글
 // =========================================================
+function getAsset5ClosedBadge(asset) {
+    return (typeof getClosedBadgeHtml === 'function') ? getClosedBadgeHtml(asset) : '';
+}
+
+function getAsset5LabelHtml(idOrName, withOwner = true) {
+    return (typeof getAssetLabelHtml === 'function')
+        ? getAssetLabelHtml(idOrName, withOwner)
+        : escHtml(getAssetLabel(idOrName, withOwner));
+}
+
+function getVisibleAsset5Lists(snap) {
+    return {
+        bankItems: (snap.bankItems || []).filter(it => !it.asset.closed || it.currentVal !== 0),
+        debtItems: (snap.debtItems || []).filter(it => !it.asset.closed || it.balance !== 0),
+        cardDebtItems: (snap.cardDebtItems || []).filter(it => !it.asset.closed || it.unpaid > 0 || it.lumpSumUnpaid > 0 || it.instRemain > 0),
+        installmentItems: snap.installmentItems || []
+    };
+}
+
 function toggleAsset5BankGroup(gKey) {
     asset5ExpandedBank[gKey] = !asset5ExpandedBank[gKey];
     renderTab5();
@@ -313,7 +342,8 @@ function toggleAsset5BankGroup(gKey) {
 
 function toggleAllAsset5BankGroups() {
     const snap = computeAssetSnapshotAsOf(formatYMD(new Date()));
-    const presentKeys = ASSET_GROUP_ORDER.filter(k => snap.bankItems.some(it => it.groupKey === k));
+    const vis = getVisibleAsset5Lists(snap);
+    const presentKeys = ASSET_GROUP_ORDER.filter(k => vis.bankItems.some(it => it.groupKey === k));
     const allOpen = presentKeys.length > 0 && presentKeys.every(k => !!asset5ExpandedBank[k]);
     presentKeys.forEach(k => { asset5ExpandedBank[k] = !allOpen; });
     renderTab5();
@@ -326,10 +356,11 @@ function toggleAsset5DebtGroup(dKey) {
 
 function toggleAllAsset5DebtGroups() {
     const snap = computeAssetSnapshotAsOf(formatYMD(new Date()));
+    const vis = getVisibleAsset5Lists(snap);
     const presentKeys = [];
-    if (snap.debtItems.length > 0) presentKeys.push('loan');
-    if (snap.cardDebtItems.length > 0) presentKeys.push('card');
-    if (snap.installmentItems.length > 0) presentKeys.push('installment');
+    if (vis.debtItems.length > 0) presentKeys.push('loan');
+    if (vis.cardDebtItems.length > 0) presentKeys.push('card');
+    if (vis.installmentItems.length > 0) presentKeys.push('installment');
     const allOpen = presentKeys.length > 0 && presentKeys.every(k => !!asset5ExpandedDebt[k]);
     presentKeys.forEach(k => { asset5ExpandedDebt[k] = !allOpen; });
     renderTab5();
@@ -371,8 +402,9 @@ function renderTab5() {
         ownerBadge.textContent = isAllGlobalUsersSelected() ? '전체 자산 기준' : `${getGlobalUserShortLabel()} 소유 기준`;
     }
 
-    renderAsset5BankList(snap.bankItems);
-    renderAsset5DebtList(snap.debtItems, snap.cardDebtItems, snap.installmentItems);
+    const vis = getVisibleAsset5Lists(snap);
+    renderAsset5BankList(vis.bankItems);
+    renderAsset5DebtList(vis.debtItems, vis.cardDebtItems, vis.installmentItems);
     renderAsset5DonutChart(snap.groupTotals, snap.totalAssets);
     renderAsset5TrendChart();
 }
@@ -421,12 +453,12 @@ function renderAsset5BankList(bankItems) {
                 : `<button onclick="event.stopPropagation(); openBalanceAdjustModal('${asset.id}', ${currentVal})" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-[11px] font-bold whitespace-nowrap">잔액 보정</button>`;
 
             return `
-                <div class="bg-blue-50/30 p-3 rounded-xl border border-blue-100 flex flex-wrap justify-between items-center gap-2 text-xs">
+                <div class="bg-blue-50/30 p-3 rounded-xl border border-blue-100 flex flex-wrap justify-between items-center gap-2 text-xs ${asset.closed ? 'opacity-75' : ''}">
                     <div class="space-y-0.5 min-w-[140px]">
                         <div class="flex items-center gap-1.5 flex-wrap">
                             ${getOwnerBadgeHtml(asset.owner)}
                             ${typeBadge}
-                            <span class="font-bold text-gray-800 text-sm">${escHtml(asset.name)}</span>
+                            <span class="font-bold text-gray-800 text-sm">${escHtml(asset.name)}${getAsset5ClosedBadge(asset)}</span>
                         </div>
                         ${profitHtml}
                     </div>
@@ -489,11 +521,11 @@ function renderAsset5DebtList(debtItems, cardDebtItems, installmentItems = []) {
         const rows = isOpen ? `<div class="pt-2.5 mt-2.5 border-t border-pink-100 space-y-2">${debtItems.map(({ asset, balance }) => {
             const adjustArg = (asset.type === '마이너스통장') ? -balance : balance;
             return `
-            <div class="bg-pink-50/30 p-3 rounded-xl border border-pink-100 flex flex-wrap justify-between items-center gap-2 text-xs">
+            <div class="bg-pink-50/30 p-3 rounded-xl border border-pink-100 flex flex-wrap justify-between items-center gap-2 text-xs ${asset.closed ? 'opacity-75' : ''}">
                 <div class="flex items-center gap-1.5 flex-wrap">
                     ${getOwnerBadgeHtml(asset.owner)}
                     <span class="px-1.5 py-0.5 rounded bg-orange-50 text-orange-800 font-bold text-[10px]">${escHtml(asset.type)}</span>
-                    <span class="font-bold text-gray-800 text-sm">${escHtml(asset.name)}</span>
+                    <span class="font-bold text-gray-800 text-sm">${escHtml(asset.name)}${getAsset5ClosedBadge(asset)}</span>
                 </div>
                 <div class="flex items-center gap-2 ml-auto">
                     <span class="font-bold text-sm whitespace-nowrap ${balance > 0 ? 'text-rose-600' : 'text-gray-400'}">${balance.toLocaleString()}원</span>
@@ -523,12 +555,12 @@ function renderAsset5DebtList(debtItems, cardDebtItems, installmentItems = []) {
     if (cardDebtItems.length > 0) {
         const isOpen = !!asset5ExpandedDebt.card;
         const rows = isOpen ? `<div class="pt-2.5 mt-2.5 border-t border-pink-100 space-y-2">${cardDebtItems.map(({ asset, lumpSumUnpaid, instRemain }) => `
-            <div onclick="openCardUnpaidDetailModal('${asset.id}')" class="bg-pink-50/30 hover:border-pink-300 p-3 rounded-xl border border-pink-100 flex flex-wrap justify-between items-center gap-2 text-xs cursor-pointer transition">
+            <div onclick="openCardUnpaidDetailModal('${asset.id}')" class="bg-pink-50/30 hover:border-pink-300 p-3 rounded-xl border border-pink-100 flex flex-wrap justify-between items-center gap-2 text-xs cursor-pointer transition ${asset.closed ? 'opacity-75' : ''}">
                 <div class="space-y-0.5 min-w-0">
                     <div class="flex items-center gap-1.5 flex-wrap">
                         ${getOwnerBadgeHtml(asset.owner)}
                         <span class="px-1.5 py-0.5 rounded bg-pink-100 text-pink-800 font-bold text-[10px]">신용카드</span>
-                        <span class="font-bold text-gray-800 text-sm">${escHtml(asset.name)}</span>
+                        <span class="font-bold text-gray-800 text-sm">${escHtml(asset.name)}${getAsset5ClosedBadge(asset)}</span>
                     </div>
                     ${instRemain > 0 ? `<div class="text-[10px] text-purple-600 font-bold">별도 진행 할부 잔액 ${instRemain.toLocaleString()}원</div>` : ''}
                 </div>
@@ -568,7 +600,7 @@ function renderAsset5DebtList(debtItems, cardDebtItems, installmentItems = []) {
                     <div class="min-w-0 space-y-0.5">
                         <div class="flex items-center gap-1.5 flex-wrap">
                             ${getOwnerBadgeHtml(it.card.owner)}
-                            <span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-bold text-[10px] whitespace-nowrap">${escHtml(it.card.name)}</span>
+                            <span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-bold text-[10px] whitespace-nowrap">${escHtml(it.card.name)}${getAsset5ClosedBadge(it.card)}</span>
                             <span class="font-bold text-sm text-gray-800 truncate">${escHtml(it.tx.memo)}</span>
                         </div>
                         <div class="text-[11px] text-gray-500">
@@ -612,6 +644,9 @@ function renderAsset5DebtList(debtItems, cardDebtItems, installmentItems = []) {
     container.innerHTML = html;
 }
 
+
+// 2부 시작
+
 // =========================================================
 // 할부 건별 회차 상세 스케줄 팝업
 // =========================================================
@@ -646,7 +681,7 @@ function openInstallmentDetailModal(txId) {
             <div>
                 <div class="flex items-center gap-1.5 flex-wrap">
                     ${getOwnerBadgeHtml(it.card.owner)}
-                    <span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-bold">${escHtml(it.card.name)}</span>
+                    <span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-bold">${escHtml(it.card.name)}${getAsset5ClosedBadge(it.card)}</span>
                     <h3 class="title-font text-xl text-purple-900">${escHtml(it.tx.memo)}</h3>
                 </div>
                 <div class="text-[11px] text-gray-500 mt-0.5">결제일 ${it.tx.date} · ${escHtml(it.tx.catMain)}${it.tx.catSub ? '/' + escHtml(it.tx.catSub) : ''} · 완납 예정 ${ly}년 ${Number(lm)}월</div>
@@ -722,7 +757,7 @@ function openCardUnpaidDetailModal(cardId) {
     const ymSet = new Set([curYM, formatYM(addMonthToYM(curY, curM, 1).y, addMonthToYM(curY, curM, 1).m)]);
     cardTxs.forEach(t => {
         if (!t.date) return;
-        const firstBill = findFirstBillingYMForTx(card, t.date);
+        const firstBill = (typeof getEffectiveFirstBillingYMForTx === 'function') ? getEffectiveFirstBillingYMForTx(card, t).firstBill : findFirstBillingYMForTx(card, t.date);
         const months = Number(t.installmentMonths) || 1;
         for (let i = 0; i < months; i++) {
             const bm = addMonthToYM(firstBill.y, firstBill.m, i);
@@ -836,9 +871,9 @@ function openCardUnpaidDetailModal(cardId) {
             <div>
                 <div class="flex items-center gap-1.5">
                     ${getOwnerBadgeHtml(card.owner)}
-                    <h3 class="title-font text-xl text-pink-900">${escHtml(card.name)} 미결제 상세</h3>
+                    <h3 class="title-font text-xl text-pink-900">${escHtml(card.name)}${getAsset5ClosedBadge(card)} 미결제 상세</h3>
                 </div>
-                <div class="text-[11px] text-gray-500 mt-0.5">${todayStr} 기준 · 매월 ${card.payDay}일 결제 · 출금: ${escHtml(getAssetLabel(card.linkedAccount))}</div>
+                <div class="text-[11px] text-gray-500 mt-0.5">${todayStr} 기준 · 매월 ${card.payDay}일 결제 · 출금: ${getAsset5LabelHtml(card.linkedAccount)}</div>
             </div>
             <button onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600">닫기</button>
         </div>
@@ -1020,7 +1055,7 @@ function openBalanceAdjustModal(assetId, currentVal) {
                 : `<span class="font-bold text-sm text-gray-800">0원</span>`);
 
         openCustomModal(`
-            <h3 class="title-font text-lg text-blue-900">${escHtml(getAssetLabel(a.id))} 잔액 보정</h3>
+            <h3 class="title-font text-lg text-blue-900">${getAsset5LabelHtml(a.id)} 잔액 보정</h3>
             <p class="text-xs text-gray-500">플러스(+) 잔액은 보유 자산으로, 마이너스(-) 사용액은 부채로 자동 반영됩니다.</p>
             <div class="bg-blue-50 p-3 rounded-xl text-xs flex justify-between items-center">
                 <span class="text-gray-600">현재 계산된 잔액</span>
@@ -1054,7 +1089,7 @@ function openBalanceAdjustModal(assetId, currentVal) {
     }
 
     openCustomModal(`
-        <h3 class="title-font text-lg text-blue-900">${escHtml(getAssetLabel(a.id))} 잔액 보정</h3>
+        <h3 class="title-font text-lg text-blue-900">${getAsset5LabelHtml(a.id)} 잔액 보정</h3>
         <p class="text-xs text-gray-500">실제 은행 앱 잔액과 차이가 날 때 지출·수입 통계에 영향을 주지 않고 현재 잔액을 바로 맞춥니다.</p>
         <div class="bg-blue-50 p-3 rounded-xl text-xs flex justify-between items-center">
             <span class="text-gray-600">현재 계산된 잔액</span>
@@ -1101,7 +1136,7 @@ function openValuationModal(assetId, costBasis, currentVal) {
     const a = findAsset(assetId);
     if (!a) return;
     openCustomModal(`
-        <h3 class="title-font text-lg text-purple-900">${escHtml(getAssetLabel(a.id))} 평가액 갱신</h3>
+        <h3 class="title-font text-lg text-purple-900">${getAsset5LabelHtml(a.id)} 평가액 갱신</h3>
         <p class="text-xs text-gray-500">증권사 앱이나 시세에서 확인한 현재 평가금액을 입력해 주세요. 이후 새로 매수(이체)하는 금액은 이 평가액에 자동으로 더해집니다.</p>
         <div class="bg-purple-50 p-3 rounded-xl text-xs space-y-1">
             <div class="flex justify-between"><span class="text-gray-600">누적 투자 원금 (이체 합계)</span><span class="font-bold text-gray-800">${costBasis.toLocaleString()}원</span></div>

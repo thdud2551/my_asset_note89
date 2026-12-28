@@ -1,5 +1,5 @@
 // =========================================================
-// [4. 지출 분석] 전용 모듈 (소비기준 할부 월분할 · 고정비 포함 이체 · 카드실적 월간 전용)
+// [4. 지출 분석] 전용 모듈 (소비기준 할부 월분할 · 고정비 포함 이체 · 카드실적 월간 전용 · 해지 자산 배지)
 // =========================================================
 const DONUT_PALETTE = [
     '#FF8787', '#FFD43B', '#74C0FC', '#63E6BE', '#B197FC',
@@ -492,7 +492,7 @@ function renderSum3MethodBars(items, totalSpend) {
     const map = {};
     items.forEach(it => {
         const key = it.methodId || it.method;
-        if (!map[key]) map[key] = { label: getAssetLabel(key), amt: 0 };
+        if (!map[key]) map[key] = { id: key, label: getAssetLabel(key), amt: 0 };
         map[key].amt += it.amount;
     });
     const sorted = Object.values(map).sort((a, b) => b.amt - a.amt);
@@ -502,10 +502,11 @@ function renderSum3MethodBars(items, totalSpend) {
     el.innerHTML = sorted.map(obj => {
         const pct = totalSpend > 0 ? ((obj.amt / totalSpend) * 100).toFixed(1) : '0.0';
         const barW = Math.max(4, Math.round((obj.amt / maxAmt) * 100));
+        const labelHtml = (typeof getAssetLabelHtml === 'function') ? getAssetLabelHtml(obj.id) : escHtml(obj.label);
         return `
             <div class="space-y-1 text-xs">
                 <div class="flex justify-between items-center">
-                    <span class="font-bold text-gray-700">${escHtml(obj.label)} <span class="text-[11px] font-normal text-gray-400">(${pct}%)</span></span>
+                    <span class="font-bold text-gray-700">${labelHtml} <span class="text-[11px] font-normal text-gray-400">(${pct}%)</span></span>
                     <span class="font-bold text-gray-800">${obj.amt.toLocaleString()}원</span>
                 </div>
                 <div class="w-full h-2 bg-gray-100 rounded-full overflow-hidden"><div class="h-full bg-amber-400 rounded-full" style="width:${barW}%"></div></div>
@@ -524,7 +525,7 @@ function renderSum3CardPerf() {
     if (isYear) return;
 
     const cards = db.assets
-        .filter(a => a.group === 'card' && a.trackPerf !== false && matchesGlobalUser(a.owner))
+        .filter(a => a.group === 'card' && !a.closed && a.trackPerf !== false && matchesGlobalUser(a.owner))
         .sort((a, b) => (getOwnerRank(a.owner) - getOwnerRank(b.owner)) || compareKorean(a.name, b.name));
 
     const periodEl = document.getElementById('sum3CardPerfPeriod');
