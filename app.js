@@ -1514,7 +1514,7 @@ function buildSelectedDayTxCardHtml(t) {
         ? ` · 총 ${t.totalAmount.toLocaleString()}원${t.instIndex > 1 ? ` (원결제 ${t.originalDate})` : ''}`
         : '';
     const borderCls = isAutoTransferLedgerTx(t)
-        ? 'border-orange-100'
+        ? 'border-emerald-200'
         : (isCollapsibleTransferTx(t) ? 'border-blue-100' : 'border-amber-100');
 
     return `
@@ -1571,21 +1571,21 @@ function renderSelectedDayPanel(dayDues = []) {
         });
         const autoTrSum = autoTrEntries.reduce((s, t) => s + (Number(t.displayAmount) || 0), 0);
         const autoTrNote = autoTrEntries.length > 0
-            ? `<span class="text-[10px] text-orange-700 font-medium">(이체·저축 ${autoTrEntries.length}건, ${autoTrSum.toLocaleString()}원 포함)</span>`
+            ? `<span class="text-[10px] text-emerald-800 font-medium">(이체·저축 ${autoTrEntries.length}건, ${autoTrSum.toLocaleString()}원 포함)</span>`
             : '';
 
         autoSectionHtml = `
-            <div class="bg-orange-50/60 rounded-xl border border-orange-200 overflow-hidden">
-                <div onclick="toggleTxDayAutoTransfer()" class="px-3 py-2 flex justify-between items-center gap-2 cursor-pointer hover:bg-orange-50 select-none text-xs">
+            <div class="bg-emerald-50/70 rounded-xl border border-emerald-300 overflow-hidden shadow-sm">
+                <div onclick="toggleTxDayAutoTransfer()" class="px-3 py-2 bg-emerald-100/80 hover:bg-emerald-100 flex justify-between items-center gap-2 cursor-pointer select-none text-xs transition">
                     <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
-                        <span class="px-1.5 py-0.5 rounded bg-orange-100 text-orange-800 font-bold text-[10px] shrink-0">정기지출</span>
-                        <span class="font-bold text-orange-900 whitespace-nowrap">${autoEntries.length}건</span>
-                        <span class="text-[11px] text-orange-800 font-bold whitespace-nowrap">· 합계 ${autoSum.toLocaleString()}원</span>
+                        <span class="px-1.5 py-0.5 rounded bg-emerald-600 text-white font-bold text-[10px] shrink-0">정기지출</span>
+                        <span class="font-bold text-emerald-950 whitespace-nowrap">${autoEntries.length}건</span>
+                        <span class="text-[11px] text-emerald-900 font-bold whitespace-nowrap">· 합계 ${autoSum.toLocaleString()}원</span>
                         ${autoTrNote}
                     </div>
-                    <span class="text-[11px] text-orange-700 font-bold whitespace-nowrap shrink-0">${txDayAutoTransferOpen ? '접기 ▲' : '펼치기 ▼'}</span>
+                    <span class="text-[11px] text-emerald-800 font-bold whitespace-nowrap shrink-0">${txDayAutoTransferOpen ? '접기 ▲' : '펼치기 ▼'}</span>
                 </div>
-                ${txDayAutoTransferOpen ? `<div class="border-t border-orange-200 p-2 space-y-1.5 bg-white/70">${autoEntries.map(buildSelectedDayTxCardHtml).join('')}</div>` : ''}
+                ${txDayAutoTransferOpen ? `<div class="border-t border-emerald-200 p-2 space-y-1.5 bg-white/80">${autoEntries.map(buildSelectedDayTxCardHtml).join('')}</div>` : ''}
             </div>`;
     }
 
@@ -2098,12 +2098,13 @@ function renderCfCardBillingBoxes() {
         return { ...bill, revInfo };
     });
 
-    let totalRemaining = 0, totalSettled = 0, totalPrepaid = 0, totalGross = 0, totalRevRepay = 0;
+    let totalRemaining = 0, totalSettled = 0, totalPrepaid = 0, totalGross = 0, totalRevRepay = 0, totalRevolvingBal = 0;
     let pendingCardCount = 0, settledCardCount = 0;
     bills.forEach(b => {
         totalGross += b.grossAmount;
         totalPrepaid += (b.itemPrepaidSum + b.amountPrepaidSum);
         totalRevRepay += b.revInfo.totalRepayPrincipal;
+        totalRevolvingBal += (Number(b.card.revolving) || 0);
         if (b.settlement) {
             settledCardCount++;
             totalSettled += (Number(b.settlement.actualAmount) || 0);
@@ -2117,21 +2118,45 @@ function renderCfCardBillingBoxes() {
         if (allCards.length === 0) {
             summaryEl.innerHTML = '';
         } else {
-            const line1Parts = [`당월청구 ${totalGross.toLocaleString()}원`];
-            if (settledCardCount > 0) line1Parts.push(`결제완료 ${totalSettled.toLocaleString()}원 (${settledCardCount}장)`);
-            const line2Parts = [];
-            if (totalPrepaid > 0) line2Parts.push(`선결제 ${totalPrepaid.toLocaleString()}원`);
-            if (totalRevRepay > 0) line2Parts.push(`리볼빙상환 ${totalRevRepay.toLocaleString()}원`);
+            const isAllSettled = (pendingCardCount === 0 && settledCardCount > 0);
+            const cardBorderCls = isAllSettled ? 'border-emerald-300' : 'border-pink-300';
+            const headerHtml = isAllSettled
+                ? `<div class="flex justify-between items-center gap-2">
+                       <span class="text-xs font-bold text-emerald-800">신용카드 대금 정산 완료</span>
+                       <span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold whitespace-nowrap">${settledCardCount}장 완료</span>
+                   </div>`
+                : `<div class="flex justify-between items-baseline gap-2">
+                       <span class="text-xs font-bold text-pink-900">남은 결제 예정 합계 <span class="text-[10px] font-normal text-gray-500">(${pendingCardCount}장)</span></span>
+                       <span class="text-lg font-bold text-rose-600 whitespace-nowrap">${totalRemaining.toLocaleString()}원</span>
+                   </div>`;
+
+            const line1Html = `
+                <div class="flex flex-wrap justify-between items-center gap-x-2 gap-y-0.5">
+                    <span class="whitespace-nowrap">당월청구 ${totalGross.toLocaleString()}원</span>
+                    ${settledCardCount > 0 ? `<span class="whitespace-nowrap ml-auto">결제완료 ${totalSettled.toLocaleString()}원 (${settledCardCount}장)</span>` : ''}
+                </div>`;
+
+            const line2Html = (totalPrepaid > 0 || totalRevRepay > 0)
+                ? `<div class="flex flex-wrap justify-between items-center gap-x-2 gap-y-0.5 text-purple-700/90 font-medium">
+                       ${totalPrepaid > 0 ? `<span class="whitespace-nowrap">선결제 ${totalPrepaid.toLocaleString()}원</span>` : `<span></span>`}
+                       ${totalRevRepay > 0 ? `<span class="whitespace-nowrap ml-auto">리볼빙상환 ${totalRevRepay.toLocaleString()}원</span>` : ''}
+                   </div>`
+                : '';
+
+            const line3Html = totalRevolvingBal > 0
+                ? `<div class="flex justify-between items-center gap-2 pt-1 mt-0.5 border-t border-rose-100 font-bold">
+                       <span class="text-gray-600 whitespace-nowrap">남은 리볼빙 잔액</span>
+                       <span class="text-rose-600 whitespace-nowrap">${totalRevolvingBal.toLocaleString()}원</span>
+                   </div>`
+                : '';
 
             summaryEl.innerHTML = `
-                <div class="bg-white p-3.5 rounded-2xl border-2 border-pink-300 shadow-sm space-y-1.5">
-                    <div class="flex justify-between items-baseline gap-2">
-                        <span class="text-xs font-bold text-pink-900">남은 결제 예정 합계 <span class="text-[10px] font-normal text-gray-500">(${pendingCardCount}장)</span></span>
-                        <span class="text-lg font-bold text-rose-600 whitespace-nowrap">${totalRemaining.toLocaleString()}원</span>
-                    </div>
+                <div class="bg-white p-3.5 rounded-2xl border-2 ${cardBorderCls} shadow-sm space-y-1.5">
+                    ${headerHtml}
                     <div class="text-[11px] text-gray-500 space-y-0.5 leading-snug">
-                        <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">${line1Parts.map(p => `<span class="whitespace-nowrap">${p}</span>`).join('<span class="text-gray-300">·</span>')}</div>
-                        ${line2Parts.length > 0 ? `<div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-purple-700/90 font-medium">${line2Parts.map(p => `<span class="whitespace-nowrap">${p}</span>`).join('<span class="text-gray-300">·</span>')}</div>` : ''}
+                        ${line1Html}
+                        ${line2Html}
+                        ${line3Html}
                     </div>
                 </div>`;
         }
