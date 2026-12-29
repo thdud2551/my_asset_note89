@@ -1010,13 +1010,12 @@ function goHomeAndResetUI() {
     if (typeof setSum3Nature === 'function') setSum3Nature('all');
     if (typeof setSum3Basis === 'function') setSum3Basis('consume');
 
-    // 6. [자산 현황] 6개월 추이 · 보유자산/부채/자산결산 아코디언 기본 접힘
+    // 6. [자산 현황] 6개월 추이 · 보유자산/부채 아코디언 기본 접힘 · 결산기록 최근 4건 기본
     if (typeof asset5ExpandedBank !== 'undefined') asset5ExpandedBank = {};
     if (typeof asset5ExpandedDebt !== 'undefined') asset5ExpandedDebt = {};
     if (typeof setAsset5TrendSubMode === 'function') setAsset5TrendSubMode('quarter');
     if (typeof setAsset5TrendMode === 'function') setAsset5TrendMode('6m');
     if (typeof setAsset5SnapshotFilter === 'function') setAsset5SnapshotFilter('quarter');
-    closeCollapsibleSection('asset5SnapshotBody', 'asset5SnapshotToggleBtn', '목록 펼치기 ▼');
 
     // 7. [설정] 하위 탭 1번 · 모든 신규 등록 폼/목록/비상 백업/초기화 영역 기본 접힘
     switchSubTab('sub1');

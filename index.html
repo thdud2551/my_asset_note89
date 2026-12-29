@@ -906,10 +906,10 @@
         </div>
       </div>
 
-      <!-- 자산 결산 기록 (분기별 3·6·9·12월 말 스냅샷 · PC·모바일 기본 접힘) -->
+      <!-- 자산 결산 기록 (분기별 3·6·9·12월 말 스냅샷 · 항상 펼침, 최근 4건 기본 표시) -->
       <div class="bg-white p-4 sm:p-5 rounded-3xl shadow-sm border border-gray-200 space-y-4">
         <div class="flex flex-wrap justify-between items-center gap-2">
-          <div onclick="toggleCollapsibleSection('asset5SnapshotBody', 'asset5SnapshotToggleBtn', '목록 펼치기 ▼', '접기 ▲')" class="flex items-center gap-2 min-w-0 cursor-pointer select-none">
+          <div class="flex items-center gap-2 min-w-0">
             <h3 class="title-font text-base sm:text-lg text-gray-800 whitespace-nowrap">자산 결산 기록</h3>
             <span id="asset5SnapshotCountBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold whitespace-nowrap">0건</span>
           </div>
@@ -917,11 +917,10 @@
             <button type="button" onclick="openSaveAssetSnapshotModal()" class="px-2.5 sm:px-3 py-1.5 btn-yellow rounded-xl text-[11px] sm:text-xs shadow-sm whitespace-nowrap">+ 결산 저장</button>
             <button type="button" onclick="openManualAssetSnapshotModal()" class="px-2.5 sm:px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-[11px] sm:text-xs whitespace-nowrap">+ 과거 결산 입력</button>
             <button type="button" onclick="exportAssetSnapshotsExcel()" class="px-2.5 sm:px-3 py-1.5 bg-green-600 hover:bg-green-700 text-white font-bold rounded-xl text-[11px] sm:text-xs shadow-sm whitespace-nowrap">엑셀(.xlsx)</button>
-            <button type="button" id="asset5SnapshotToggleBtn" onclick="toggleCollapsibleSection('asset5SnapshotBody', 'asset5SnapshotToggleBtn', '목록 펼치기 ▼', '접기 ▲')" class="px-2.5 sm:px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-[11px] sm:text-xs whitespace-nowrap">목록 펼치기 ▼</button>
           </div>
         </div>
 
-        <div id="asset5SnapshotBody" class="hidden space-y-3 pt-3 border-t border-gray-100">
+        <div id="asset5SnapshotBody" class="space-y-3 pt-3 border-t border-gray-100">
           <div class="flex flex-wrap justify-between items-center gap-2">
             <div class="flex bg-gray-100 p-1 rounded-full gap-0.5 border border-gray-200">
               <button type="button" onclick="setAsset5SnapshotFilter('quarter')" id="asset5SnapFilter_quarter" class="px-2.5 py-1 text-xs font-bold rounded-full border border-amber-300 bg-amber-100 text-amber-900 shadow-sm whitespace-nowrap transition sum3-pill-active-amber">분기(전체)</button>

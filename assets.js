@@ -1832,7 +1832,6 @@ function confirmSaveAssetSnapshot() {
     db.assetSnapshots.push(record);
     db.assetSnapshots.sort((a, b) => String(a.periodKey || '').localeCompare(String(b.periodKey || '')));
 
-    openCollapsibleSection('asset5SnapshotBody', 'asset5SnapshotToggleBtn', '접기 ▲');
     closeCustomModal();
     saveDb();
 }
@@ -2010,7 +2009,6 @@ function confirmManualAssetSnapshot(originalEditKey = '') {
     db.assetSnapshots.push(record);
     db.assetSnapshots.sort((a, b) => String(a.periodKey || '').localeCompare(String(b.periodKey || '')));
 
-    openCollapsibleSection('asset5SnapshotBody', 'asset5SnapshotToggleBtn', '접기 ▲');
     closeCustomModal();
     saveDb();
 }
