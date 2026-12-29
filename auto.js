@@ -780,7 +780,7 @@ function renderAtMonthlyExecutionList(dueItems, instFollowups, ym) {
                                                 ${badges}
                                             </div>
                                             <div class="text-[11px] text-gray-500">
-                                                ${escHtml(at.type)} (${escHtml(at.catMain)}${at.catSub ? '/' + escHtml(at.catSub) : ''}) · ${methodHtml}
+                                                ${escHtml(at.type)} (${formatCatPathHtml(at.catMain, at.catSub, 'font-bold text-gray-700', 'font-normal text-gray-500', 'text-gray-400 font-normal mx-1')}) · ${methodHtml}
                                             </div>
                                             ${noteHtml}
                                         </div>
@@ -867,7 +867,7 @@ function renderAtMonthlyExecutionList(dueItems, instFollowups, ym) {
                                             <span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 font-bold">할부 자동반영</span>
                                         </div>
                                         <div class="text-[11px] text-gray-500">
-                                            ${f.displayDate} · ${escHtml(t.type)} (${escHtml(t.catMain)}${t.catSub ? '/' + escHtml(t.catSub) : ''}) · ${getAtAssetLabelHtml(t.method)} · 원결제 ${shortOrig}
+                                            ${f.displayDate} · ${escHtml(t.type)} (${formatCatPathHtml(t.catMain, t.catSub, 'font-bold text-gray-700', 'font-normal text-gray-500', 'text-gray-400 font-normal mx-1')}) · ${getAtAssetLabelHtml(t.method)} · 원결제 ${shortOrig}
                                         </div>
                                     </div>
                                     <div class="flex items-center gap-2.5 ml-auto text-right">
@@ -898,7 +898,7 @@ function renderAtMonthlyExecutionList(dueItems, instFollowups, ym) {
                                         ${badges}
                                     </div>
                                     <div class="text-[11px] text-gray-500">
-                                        ${applied.date} · ${escHtml(at.type)} (${escHtml(at.catMain)}${at.catSub ? '/' + escHtml(at.catSub) : ''}) · ${methodHtml}
+                                        ${applied.date} · ${escHtml(at.type)} (${formatCatPathHtml(at.catMain, at.catSub, 'font-bold text-gray-700', 'font-normal text-gray-500', 'text-gray-400 font-normal mx-1')}) · ${methodHtml}
                                     </div>
                                     ${preDoneHtml}
                                 </div>
@@ -1877,7 +1877,7 @@ function renderAtMasterList() {
                                             ${Number(at.installmentMonths) > 1 ? `<span class="text-[10px] px-1 rounded bg-pink-100 text-pink-800 font-bold">${at.installmentMonths}개월</span>` : ''}
                                             ${closedWarnBadge}${preBadge}${incBadge}
                                         </div>
-                                        <div class="text-[10px] text-gray-400 mt-0.5">${escHtml(at.type)} (${escHtml(at.catMain)}${at.catSub ? '/' + escHtml(at.catSub) : ''})</div>
+                                        <div class="text-[10px] text-gray-400 mt-0.5">${escHtml(at.type)} (${formatCatPathHtml(at.catMain, at.catSub, 'font-bold text-gray-600', 'font-normal text-gray-400', 'text-gray-300 font-normal mx-0.5')})</div>
                                         ${at.note ? `<div class="text-[10px] text-amber-800 mt-0.5">메모: ${escHtml(at.note)}</div>` : ''}
                                     </td>
                                     <td class="py-2.5 px-3 text-gray-600 whitespace-nowrap">
@@ -1939,7 +1939,7 @@ function renderAtMasterList() {
                                 <div class="shrink-0">${amtHtml}</div>
                             </div>
                             <div class="text-[11px] text-gray-500 space-y-0.5">
-                                <div>${escHtml(at.type)} (${escHtml(at.catMain)}${at.catSub ? '/' + escHtml(at.catSub) : ''})</div>
+                                <div>${escHtml(at.type)} (${formatCatPathHtml(at.catMain, at.catSub, 'font-bold text-gray-700', 'font-normal text-gray-500', 'text-gray-400 font-normal mx-1')})</div>
                                 <div><b class="text-gray-700">${cycleLabel}</b> · ${at.startYM || '-'} ~ ${at.endYM || '무기한'}${at.shiftBusinessDay ? ' · 영업일' : ''}</div>
                                 <div class="truncate">수단: ${methodHtml}</div>
                                 ${preInfo ? `<div class="text-blue-700 font-bold truncate">사전이체: ${getAtAssetLabelHtml(preInfo.fromId)} → ${getAtAssetLabelHtml(preInfo.targetId)}</div>` : ''}
