@@ -333,6 +333,10 @@ function migrateDbData() {
     (db.assets || []).forEach(a => {
         if (a.linkedAccount) a.linkedAccount = resolveToAssetId(a.linkedAccount);
         if (a.preTransferFrom) a.preTransferFrom = resolveToAssetId(a.preTransferFrom);
+        if (a.payoutAccount) a.payoutAccount = resolveToAssetId(a.payoutAccount);
+        if (a.closureRecord && a.closureRecord.payoutAccount) {
+            a.closureRecord.payoutAccount = resolveToAssetId(a.closureRecord.payoutAccount);
+        }
     });
     db.transactions.forEach(t => {
         if (t.method) t.method = resolveToAssetId(t.method);
@@ -1492,6 +1496,26 @@ function deleteTx(id) {
             saveDb();
         }
         return;
+    }
+
+    // 3-2. 예·적금 만기/중도해지 자동 생성 내역 단독 삭제 시 안내
+    if (t.linkedSavingClosureAssetId) {
+        const savAsset = findAsset(t.linkedSavingClosureAssetId);
+        if (savAsset && savAsset.closureRecord) {
+            const kindTxt = savAsset.closureRecord.kind === 'early_cancel' ? '중도 해지' : '만기 수령';
+            const msg = `'${t.memo}' (${Number(t.amount).toLocaleString()}원)은(는) [${savAsset.name}] ${kindTxt} 처리 시 자동 기록된 내역입니다.
+
+전체 만기·해지를 되돌리려면 [자산 현황 → 만기·해지 이력]에서 [원복] 버튼을 사용해 주세요.
+이 거래 내역 1건만 단독 삭제하시겠습니까?`;
+            if (confirm(msg)) {
+                db.transactions = db.transactions.filter(x => x.id !== id);
+                if (savAsset.closureRecord.principalTxId === id) savAsset.closureRecord.principalTxId = '';
+                if (savAsset.closureRecord.interestTxId === id) savAsset.closureRecord.interestTxId = '';
+                if (document.getElementById('editTxId').value === id) resetTxForm();
+                saveDb();
+            }
+            return;
+        }
     }
 
     // 4. 일반 가계부 내역 삭제
@@ -3872,6 +3896,12 @@ function toggleCardPerfFields() {
     if (basisEl) basisEl.disabled = !enabled;
 }
 
+function toggleBankSavingFields() {
+    const typeEl = document.getElementById('bankType');
+    const box = document.getElementById('bankSavingFieldsBox');
+    if (box) box.classList.toggle('hidden', !typeEl || typeEl.value !== '예·적금');
+}
+
 function toggleDebtSignField() {
     const typeEl = document.getElementById('debtType');
     const isMinus = typeEl && typeEl.value === '마이너스통장';
@@ -3932,6 +3962,21 @@ function populateAssetLinkSelects() {
         debtAccSel.innerHTML = debtLinkedList.map(b => `<option value="${escHtml(b.id)}">${escHtml(getAssetOptionText(b))}</option>`).join('') || '<option value="">통장 등록 필요</option>';
         if (prevDebtAcc && debtLinkedList.some(b => b.id === prevDebtAcc)) debtAccSel.value = prevDebtAcc;
     }
+
+    const editBankId = document.getElementById('editBankId')?.value || '';
+    const editingBank = editBankId ? db.assets.find(a => a.id === editBankId) : null;
+    const allowBankPayoutIds = editingBank ? [resolveToAssetId(editingBank.payoutAccount)] : [];
+    const bankPayoutSel = document.getElementById('bankPayoutAccount');
+    if (bankPayoutSel) {
+        const prevPayout = bankPayoutSel.value;
+        const payoutList = sortAssetsByOwnerTypeName(filterAssetsForSelect(
+            baseLinked.filter(b => b.type !== '예·적금' && b.type !== '현금'),
+            allowBankPayoutIds
+        ));
+        bankPayoutSel.innerHTML = '<option value="">(선택 안 함)</option>' +
+            payoutList.map(b => `<option value="${escHtml(b.id)}">${escHtml(getAssetOptionText(b))}</option>`).join('');
+        if (prevPayout && payoutList.some(b => b.id === prevPayout)) bankPayoutSel.value = prevPayout;
+    }
 }
 
 function groupAssetsByOwner(sortedList) {
@@ -3971,6 +4016,7 @@ function renderAssets() {
     const debts = sortAssetsByOwnerTypeName(allAssets.filter(a => a.group === 'debt' && matchAssetFilter(a)));
 
     populateAssetLinkSelects();
+    toggleBankSavingFields();
     toggleCardFields();
     toggleCardPerfFields();
     updateCardPreTransferPreview();
@@ -4001,25 +4047,59 @@ function renderAssets() {
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-gray-100">
-                                ${g.items.map(b => `
-                                    <tr class="hover:bg-blue-50/30 ${b.closed ? 'opacity-60 bg-gray-50/70' : ''}">
+                                ${g.items.map(b => {
+                                    const savSubParts = [];
+                                    if (b.type === '예·적금') {
+                                        if (b.savingType) savSubParts.push(b.savingType);
+                                        if (b.maturityDate) savSubParts.push(`만기 ${b.maturityDate}`);
+                                        if (b.interestRate) savSubParts.push(`연 ${b.interestRate}%`);
+                                        if (b.closed && b.closureRecord) {
+                                            const cr = b.closureRecord;
+                                            savSubParts.push(`${cr.kind === 'early_cancel' ? '중도해지' : '만기수령'} 원금 ${Number(cr.principal || 0).toLocaleString()}원${Number(cr.interest || 0) > 0 ? ` + 이자 ${Number(cr.interest).toLocaleString()}원` : ''}`);
+                                        }
+                                    }
+                                    const closeActionBtn = b.closed
+                                        ? (b.closureRecord && typeof undoSavingClosure === 'function'
+                                            ? `<button onclick="undoSavingClosure('${b.id}')" class="px-2.5 py-1 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded font-bold">만기·해지 원복</button>`
+                                            : `<button onclick="reopenAsset('${b.id}')" class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded font-bold">복구</button>`)
+                                        : `<button onclick="openCloseAssetModal('${b.id}')" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded font-bold">해지</button>`;
+                                    return `
+                                    <tr class="hover:bg-blue-50/30 ${b.closed ? 'opacity-65 bg-gray-50/70' : ''}">
                                         <td class="py-2.5 px-4 whitespace-nowrap"><span class="px-2 py-0.5 bg-blue-50 text-blue-800 rounded font-bold">${escHtml(b.type)}</span></td>
-                                        <td class="py-2.5 px-4 font-bold text-gray-800 whitespace-nowrap">${escHtml(b.name)}${getClosedBadgeHtml(b)}${b.closed && b.closedDate ? `<span class="text-[10px] text-gray-400 font-normal ml-1">${escHtml(b.closedDate)}</span>` : ''}</td>
+                                        <td class="py-2.5 px-4 whitespace-nowrap">
+                                            <div class="font-bold text-gray-800">${escHtml(b.name)}${getClosedBadgeHtml(b)}${b.closed && b.closedDate ? `<span class="text-[10px] text-gray-400 font-normal ml-1">${escHtml(b.closedDate)}</span>` : ''}</div>
+                                            ${savSubParts.length ? `<div class="text-[10px] text-emerald-700 font-medium mt-0.5">${escHtml(savSubParts.join(' · '))}</div>` : ''}
+                                        </td>
                                         <td class="py-2.5 px-4 text-right font-bold whitespace-nowrap">${Number(b.initBalance).toLocaleString()}원</td>
                                         <td class="py-2.5 px-4 text-right space-x-1 whitespace-nowrap">
-                                            ${b.closed
-                                                ? `<button onclick="reopenAsset('${b.id}')" class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded font-bold">복구</button>`
-                                                : `<button onclick="openCloseAssetModal('${b.id}')" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 rounded font-bold">해지</button>`}
+                                            ${closeActionBtn}
                                             <button onclick="startEditBank('${b.id}')" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded font-bold">수정</button>
                                             <button onclick="deleteAsset('${b.id}')" class="px-2.5 py-1 bg-red-50 hover:bg-red-100 text-red-600 rounded font-bold">삭제</button>
                                         </td>
-                                    </tr>`).join('')}
+                                    </tr>`;
+                                }).join('')}
                             </tbody>
                         </table>
                     </div>
                     <div class="md:hidden border-t border-blue-100 p-3 space-y-2 bg-blue-50/20">
-                        ${g.items.map(b => `
-                            <div class="bg-white p-3 rounded-xl border border-blue-100 space-y-1.5 text-xs ${b.closed ? 'opacity-60 bg-gray-50/70' : ''}">
+                        ${g.items.map(b => {
+                            const savSubParts = [];
+                            if (b.type === '예·적금') {
+                                if (b.savingType) savSubParts.push(b.savingType);
+                                if (b.maturityDate) savSubParts.push(`만기 ${b.maturityDate}`);
+                                if (b.interestRate) savSubParts.push(`연 ${b.interestRate}%`);
+                                if (b.closed && b.closureRecord) {
+                                    const cr = b.closureRecord;
+                                    savSubParts.push(`${cr.kind === 'early_cancel' ? '중도해지' : '만기수령'} 원금 ${Number(cr.principal || 0).toLocaleString()}원${Number(cr.interest || 0) > 0 ? ` + 이자 ${Number(cr.interest).toLocaleString()}원` : ''}`);
+                                }
+                            }
+                            const closeActionBtn = b.closed
+                                ? (b.closureRecord && typeof undoSavingClosure === 'function'
+                                    ? `<button onclick="undoSavingClosure('${b.id}')" class="px-2.5 py-1 bg-purple-50 hover:bg-purple-100 rounded-lg font-bold text-[11px] text-purple-700">만기·해지 원복</button>`
+                                    : `<button onclick="reopenAsset('${b.id}')" class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 rounded-lg font-bold text-[11px] text-emerald-700">복구</button>`)
+                                : `<button onclick="openCloseAssetModal('${b.id}')" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 rounded-lg font-bold text-[11px] text-amber-800">해지</button>`;
+                            return `
+                            <div class="bg-white p-3 rounded-xl border border-blue-100 space-y-1.5 text-xs ${b.closed ? 'opacity-65 bg-gray-50/70' : ''}">
                                 <div class="flex justify-between items-center gap-2">
                                     <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
                                         <span class="px-1.5 py-0.5 bg-blue-50 text-blue-800 rounded font-bold text-[10px] shrink-0 whitespace-nowrap">${escHtml(b.type)}</span>
@@ -4028,14 +4108,14 @@ function renderAssets() {
                                     </div>
                                     <span class="font-bold text-sm text-gray-800 shrink-0 whitespace-nowrap">${Number(b.initBalance).toLocaleString()}원</span>
                                 </div>
+                                ${savSubParts.length ? `<div class="text-[11px] text-emerald-700 font-medium">${escHtml(savSubParts.join(' · '))}</div>` : ''}
                                 <div class="flex justify-end gap-1.5 pt-1 border-t border-gray-100">
-                                    ${b.closed
-                                        ? `<button onclick="reopenAsset('${b.id}')" class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 rounded-lg font-bold text-[11px] text-emerald-700">복구</button>`
-                                        : `<button onclick="openCloseAssetModal('${b.id}')" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 rounded-lg font-bold text-[11px] text-amber-800">해지</button>`}
+                                    ${closeActionBtn}
                                     <button onclick="startEditBank('${b.id}')" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-[11px] text-gray-700">수정</button>
                                     <button onclick="deleteAsset('${b.id}')" class="px-2.5 py-1 bg-red-50 hover:bg-red-100 rounded-lg font-bold text-[11px] text-red-600">삭제</button>
                                 </div>
-                            </div>`).join('')}
+                            </div>`;
+                        }).join('')}
                     </div>` : '';
 
                 return `
@@ -4274,24 +4354,56 @@ function saveBankAsset() {
     const owner = document.getElementById('bankOwner')?.value || db.users[0];
     const name = document.getElementById('bankName').value.trim(), initBalance = parseCommaNumber(document.getElementById('bankInitBalance').value);
     if (!name) return alert('자산 이름을 입력해 주세요.');
+
+    const savingExtra = (type === '예·적금') ? {
+        savingType: document.getElementById('bankSavingType')?.value || '',
+        startDate: document.getElementById('bankStartDate')?.value || '',
+        maturityDate: document.getElementById('bankMaturityDate')?.value || '',
+        interestRate: (document.getElementById('bankInterestRate')?.value || '').trim(),
+        payoutAccount: document.getElementById('bankPayoutAccount')?.value || ''
+    } : {};
+
     if (editId) {
         const item = db.assets.find(a => a.id === editId);
-        if (item) Object.assign(item, { owner, type, name, initBalance });
-    } else db.assets.push({ id: 'B_' + Date.now(), group: 'bank', owner, type, name, initBalance, closed: false, closedDate: '' });
+        if (item) {
+            Object.assign(item, { owner, type, name, initBalance }, savingExtra);
+            if (type !== '예·적금') {
+                delete item.savingType;
+                delete item.startDate;
+                delete item.maturityDate;
+                delete item.interestRate;
+                delete item.payoutAccount;
+            }
+        }
+    } else {
+        db.assets.push({ id: 'B_' + Date.now(), group: 'bank', owner, type, name, initBalance, closed: false, closedDate: '', ...savingExtra });
+    }
     settingsAssetExpanded['bank_' + owner] = true;
     resetBankForm(); saveDb();
 }
 function startEditBank(id) {
     const item = db.assets.find(a => a.id === id); if (!item) return;
     document.getElementById('editBankId').value = item.id;
+    populateAssetLinkSelects();
     if (document.getElementById('bankOwner')) document.getElementById('bankOwner').value = item.owner || db.users[0];
     document.getElementById('bankType').value = item.type;
+    toggleBankSavingFields();
     document.getElementById('bankName').value = item.name; document.getElementById('bankInitBalance').value = formatNumberToInput(item.initBalance, true);
+    if (document.getElementById('bankSavingType')) document.getElementById('bankSavingType').value = item.savingType || '';
+    if (document.getElementById('bankStartDate')) document.getElementById('bankStartDate').value = item.startDate || '';
+    if (document.getElementById('bankMaturityDate')) document.getElementById('bankMaturityDate').value = item.maturityDate || '';
+    if (document.getElementById('bankInterestRate')) document.getElementById('bankInterestRate').value = item.interestRate || '';
+    if (document.getElementById('bankPayoutAccount')) document.getElementById('bankPayoutAccount').value = resolveToAssetId(item.payoutAccount || '');
     document.getElementById('bankFormTitle').textContent = `[${item.owner || ''}] ${item.name} 수정 중`; document.getElementById('bankSubmitBtn').textContent = '수정 저장'; document.getElementById('bankCancelBtn').classList.remove('hidden');
     openCollapsibleSection('bankFormBody', 'bankFormToggleBtn', '접기 ▲', 'bankFormCard');
 }
 function resetBankForm() {
-    ['editBankId', 'bankName', 'bankInitBalance'].forEach(id => document.getElementById(id).value = '');
+    ['editBankId', 'bankName', 'bankInitBalance', 'bankSavingType', 'bankStartDate', 'bankMaturityDate', 'bankInterestRate', 'bankPayoutAccount'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+    toggleBankSavingFields();
+    populateAssetLinkSelects();
     document.getElementById('bankFormTitle').textContent = '통장 · 투자 · 실물자산 신규 등록'; document.getElementById('bankSubmitBtn').textContent = '저장하기'; document.getElementById('bankCancelBtn').classList.add('hidden');
 }
 

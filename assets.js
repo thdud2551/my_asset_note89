@@ -1,5 +1,5 @@
 // =========================================================
-// [5. 자산 현황] 전용 모듈 (5개 자산 그룹 · 마통 자동전환 · 카드 일시불/할부 · 리볼빙 상환 차감 · 해지 자산 · 분기/반기/연간 결산 & 엑셀)
+// [5. 자산 현황] 전용 모듈 (5개 자산 그룹 · 예·적금 가입/만기/해지/원복 · 마통 자동전환 · 카드 일시불/할부 · 리볼빙 · 분기/반기/연간 결산 & 엑셀)
 // =========================================================
 let asset5TrendMode = '6m'; // '6m' | 'year' | 'snapshot'
 let asset5TrendSubMode = 'quarter'; // 'quarter' | 'half' | 'year'
@@ -445,6 +445,7 @@ function renderTab5() {
 
     const vis = getVisibleAsset5Lists(snap);
     renderAsset5HalfYearBanner();
+    renderAsset5MaturityBanner(snap);
     renderAsset5BankList(vis.bankItems);
     renderAsset5DebtList(vis.debtItems, vis.cardDebtItems, vis.installmentItems);
     renderAsset5DonutChart(snap.groupTotals, snap.totalAssets);
@@ -455,11 +456,30 @@ function renderTab5() {
 function renderAsset5BankList(bankItems) {
     const container = document.getElementById('asset5BankSections');
     const toggleBtn = document.getElementById('asset5BankToggleAllBtn');
+    const closedBar = document.getElementById('asset5ClosedSavingsBar');
     if (!container) return;
+
+    // 만기·해지된 예·적금 이력 바 렌더링 (원복 접근성 보장)
+    if (closedBar) {
+        const closedSavings = (db.assets || []).filter(a =>
+            a.group === 'bank' && a.type === '예·적금' && a.closed && a.closureRecord && matchesGlobalUser(a.owner)
+        );
+        if (closedSavings.length > 0) {
+            closedBar.classList.remove('hidden');
+            closedBar.innerHTML = `
+                <button type="button" onclick="openClosedSavingsHistoryModal()" class="w-full py-2 px-3 bg-white/80 hover:bg-white border border-blue-200 rounded-xl text-[11px] font-bold text-blue-800 flex justify-between items-center transition">
+                    <span>만기 · 해지된 예·적금 보관함 (${closedSavings.length}건)</span>
+                    <span class="text-blue-600">조회 · 원복 &gt;</span>
+                </button>`;
+        } else {
+            closedBar.classList.add('hidden');
+            closedBar.innerHTML = '';
+        }
+    }
 
     if (bankItems.length === 0) {
         if (toggleBtn) toggleBtn.classList.add('hidden');
-        container.innerHTML = `<div class="bg-white p-8 rounded-2xl border border-blue-100 text-center text-xs text-gray-400">표시할 자산이 없습니다. [설정]에서 자산을 등록해 보세요.</div>`;
+        container.innerHTML = `<div class="bg-white p-8 rounded-2xl border border-blue-100 text-center text-xs text-gray-400">표시할 자산이 없습니다. [설정]이나 상단 [+ 예·적금 가입]에서 자산을 등록해 보세요.</div>`;
         return;
     }
 
@@ -476,24 +496,55 @@ function renderAsset5BankList(bankItems) {
         const subTotal = list.reduce((s, x) => s + x.currentVal, 0);
         const isOpen = !!asset5ExpandedBank[gKey];
 
+        const urgentSavingCount = gKey === 'saving'
+            ? list.filter(it => {
+                const info = getSavingMaturityBadgeInfo(it.asset);
+                return info && info.isUrgent;
+            }).length
+            : 0;
+
         const rows = isOpen ? `<div class="pt-2.5 mt-2.5 border-t border-blue-100 space-y-2">${list.map(({ asset, costBasis, valOffset, currentVal, isMinusSurplus }) => {
             const isValuable = (asset.type === '투자' || asset.type === '실물자산');
-            let profitHtml = '';
+            const isSaving = (asset.type === '예·적금' && !isMinusSurplus);
+            let subInfoHtml = '';
+            let dDayBadgeHtml = '';
+
             if (asset.type === '투자' && valOffset !== 0) {
                 const pct = costBasis > 0 ? ((valOffset / costBasis) * 100).toFixed(1) : '0.0';
                 const pCls = valOffset > 0 ? 'text-rose-500' : 'text-blue-600';
-                profitHtml = `<div class="text-[11px] ${pCls} font-bold">원금 ${costBasis.toLocaleString()}원 · 손익 ${valOffset > 0 ? '+' : ''}${valOffset.toLocaleString()}원 (${valOffset > 0 ? '+' : ''}${pct}%)</div>`;
+                subInfoHtml = `<div class="text-[11px] ${pCls} font-bold">원금 ${costBasis.toLocaleString()}원 · 손익 ${valOffset > 0 ? '+' : ''}${valOffset.toLocaleString()}원 (${valOffset > 0 ? '+' : ''}${pct}%)</div>`;
             } else if (asset.type === '실물자산' && valOffset !== 0) {
-                profitHtml = `<div class="text-[11px] text-gray-400">취득가 ${costBasis.toLocaleString()}원 · 변동 ${valOffset > 0 ? '+' : ''}${valOffset.toLocaleString()}원</div>`;
+                subInfoHtml = `<div class="text-[11px] text-gray-400">취득가 ${costBasis.toLocaleString()}원 · 변동 ${valOffset > 0 ? '+' : ''}${valOffset.toLocaleString()}원</div>`;
+            } else if (isSaving) {
+                const matInfo = getSavingMaturityBadgeInfo(asset);
+                if (matInfo && matInfo.isUrgent) {
+                    dDayBadgeHtml = `<span class="px-1.5 py-0.5 rounded font-bold text-[10px] whitespace-nowrap ${matInfo.cls}">${escHtml(matInfo.text)}</span>`;
+                }
+                const parts = [];
+                if (asset.maturityDate) parts.push(`만기 ${asset.maturityDate}`);
+                if (asset.interestRate) parts.push(`연 ${asset.interestRate}%`);
+                const linkedAts = getSavingLinkedAutoTransfers(asset.id, true);
+                if (linkedAts.length > 0) {
+                    const mAmt = Number(linkedAts[0].amount) || 0;
+                    parts.push(mAmt > 0 ? `매월 ${mAmt.toLocaleString()}원` : '정기납입 연동');
+                }
+                if (parts.length > 0) {
+                    subInfoHtml = `<div class="text-[11px] text-gray-500">${escHtml(parts.join(' · '))}</div>`;
+                }
             }
 
+            const typeBadgeText = isSaving && asset.savingType ? asset.savingType : asset.type;
             const typeBadge = isMinusSurplus
                 ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[10px]">마이너스통장 (예치)</span>`
-                : `<span class="px-1.5 py-0.5 rounded bg-white text-blue-700 border border-blue-100 font-bold text-[10px]">${escHtml(asset.type)}</span>`;
+                : (isSaving
+                    ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[10px]">${escHtml(typeBadgeText)}</span>`
+                    : `<span class="px-1.5 py-0.5 rounded bg-white text-blue-700 border border-blue-100 font-bold text-[10px]">${escHtml(asset.type)}</span>`);
 
             const actionBtn = isValuable
                 ? `<button onclick="event.stopPropagation(); openValuationModal('${asset.id}', ${costBasis}, ${currentVal})" class="px-2.5 py-1 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded-lg text-[11px] font-bold whitespace-nowrap">평가액 갱신</button>`
-                : `<button onclick="event.stopPropagation(); openBalanceAdjustModal('${asset.id}', ${currentVal})" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-[11px] font-bold whitespace-nowrap">잔액 보정</button>`;
+                : (isSaving
+                    ? `<button onclick="event.stopPropagation(); openSavingManageModal('${asset.id}')" class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-lg text-[11px] font-bold whitespace-nowrap">관리</button>`
+                    : `<button onclick="event.stopPropagation(); openBalanceAdjustModal('${asset.id}', ${currentVal})" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-[11px] font-bold whitespace-nowrap">잔액 보정</button>`);
 
             return `
                 <div class="bg-blue-50/30 p-3 rounded-xl border border-blue-100 flex flex-wrap justify-between items-center gap-2 text-xs ${asset.closed ? 'opacity-75' : ''}">
@@ -502,8 +553,9 @@ function renderAsset5BankList(bankItems) {
                             ${getOwnerBadgeHtml(asset.owner)}
                             ${typeBadge}
                             <span class="font-bold text-gray-800 text-sm">${escHtml(asset.name)}${getAsset5ClosedBadge(asset)}</span>
+                            ${dDayBadgeHtml}
                         </div>
-                        ${profitHtml}
+                        ${subInfoHtml}
                     </div>
                     <div class="flex items-center gap-2 ml-auto">
                         <span class="font-bold text-sm text-gray-800 whitespace-nowrap">${currentVal.toLocaleString()}원</span>
@@ -515,10 +567,11 @@ function renderAsset5BankList(bankItems) {
         return `
             <div class="bg-white p-3.5 rounded-2xl border border-blue-100 shadow-sm">
                 <div onclick="toggleAsset5BankGroup('${gKey}')" class="flex justify-between items-center gap-2 cursor-pointer select-none">
-                    <div class="flex items-center gap-2 min-w-0">
+                    <div class="flex items-center gap-2 min-w-0 flex-wrap">
                         <span class="w-3 h-3 rounded-full shrink-0" style="background-color:${meta.color}"></span>
                         <span class="font-bold text-sm text-blue-900 truncate">${meta.label}</span>
                         <span class="text-[10px] px-1.5 py-0.5 rounded-full bg-blue-50 text-blue-700 font-bold shrink-0">${list.length}건</span>
+                        ${urgentSavingCount > 0 ? `<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700 font-bold shrink-0">만기 알림 ${urgentSavingCount}</span>` : ''}
                     </div>
                     <div class="flex items-center gap-2 shrink-0">
                         <span class="font-bold text-sm text-gray-800 whitespace-nowrap">${subTotal.toLocaleString()}원</span>
@@ -2312,4 +2365,1027 @@ function exportAssetSnapshotsExcel() {
 
     const todayStr = formatYMD(new Date());
     XLSX.writeFile(wb, `${db.config.appTitle}_자산결산_${todayStr}.xlsx`);
+}
+
+// =========================================================
+// 예·적금 생애주기 관리 (만기 알림 배너 · 수시 가입 · 통합 관리 4탭 · 만기/해지 원복)
+// =========================================================
+function getSavingDaysUntilMaturity(maturityDateStr) {
+    if (!maturityDateStr || !/^\d{4}-\d{2}-\d{2}$/.test(maturityDateStr)) return null;
+    const now = new Date();
+    const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const [my, mm, md] = maturityDateStr.split('-').map(Number);
+    const matMid = new Date(my, mm - 1, md).getTime();
+    return Math.round((matMid - todayMid) / 86400000);
+}
+
+function getSavingMaturityBadgeInfo(asset) {
+    if (!asset || asset.closed || !asset.maturityDate) return null;
+    const dDay = getSavingDaysUntilMaturity(asset.maturityDate);
+    if (dDay === null) return null;
+    const todayYM = formatYMD(new Date()).slice(0, 7);
+    const isSameMonth = asset.maturityDate.slice(0, 7) === todayYM;
+    const isUrgent = (dDay <= 30 || isSameMonth);
+    if (dDay < 0) {
+        return { dDay, isUrgent: true, text: `만기 경과 (${Math.abs(dDay)}일)`, cls: 'bg-rose-100 text-rose-700' };
+    }
+    if (dDay === 0) {
+        return { dDay, isUrgent: true, text: '오늘 만기', cls: 'bg-rose-100 text-rose-700' };
+    }
+    if (dDay <= 7) {
+        return { dDay, isUrgent: true, text: `D-${dDay}`, cls: 'bg-rose-100 text-rose-700' };
+    }
+    if (isUrgent) {
+        return { dDay, isUrgent: true, text: `D-${dDay}`, cls: 'bg-amber-100 text-amber-800' };
+    }
+    return { dDay, isUrgent: false, text: `D-${dDay}`, cls: 'bg-gray-100 text-gray-600' };
+}
+
+function getSavingLinkedAutoTransfers(assetId, onlyActive = true) {
+    const nowYM = formatYM(todayObj.getFullYear(), todayObj.getMonth() + 1);
+    return (db.autoTransfers || []).filter(at => {
+        if (resolveToAssetId(at.targetAsset) !== assetId) return false;
+        if (!onlyActive) return true;
+        return at.active !== false && (!at.endYM || at.endYM >= nowYM);
+    });
+}
+
+function getSavingTransferCategoryInfo() {
+    const typeName = getTypeNameByBehavior('transfer');
+    const tree = db.categories[typeName] || {};
+    const catMain = tree['저축·투자'] ? '저축·투자' : (Object.keys(tree)[0] || '저축·투자');
+    const subs = tree[catMain] || [];
+    const catSub = subs.includes('예·적금') ? '예·적금' : (subs[0] || '');
+    return { typeName, catMain, catSub };
+}
+
+function getSavingInterestCategoryInfo() {
+    const typeName = getTypeNameByBehavior('income');
+    const tree = db.categories[typeName] || {};
+    const catMain = tree['부수입·금융'] ? '부수입·금융' : (Object.keys(tree)[0] || '부수입·금융');
+    const subs = tree[catMain] || [];
+    const catSub = subs.includes('이자·배당') ? '이자·배당' : (subs[0] || '');
+    return { typeName, catMain, catSub };
+}
+
+function getSavingCheckingAccountOptionsHtml(selectedId = '', allowEmpty = false, ownerHint = '') {
+    const selId = resolveToAssetId(selectedId);
+    const raw = (db.assets || []).filter(a =>
+        (a.group === 'bank' && a.type !== '예·적금' && a.type !== '선불·상품권' && a.type !== '실물자산' && a.type !== '투자') ||
+        (a.group === 'debt' && a.type === '마이너스통장')
+    );
+    const filtered = filterAssetsForSelect(raw, selId ? [selId] : []);
+    const sorted = ownerHint ? sortAssetsForUser(filtered, ownerHint) : sortAssetsByOwnerTypeName(filtered);
+    const head = allowEmpty ? '<option value="">(선택 안 함)</option>' : '';
+    if (sorted.length === 0) return head + '<option value="">등록된 입출금 통장 없음</option>';
+    return head + sorted.map(a => `<option value="${escHtml(a.id)}" ${a.id === selId ? 'selected' : ''}>${escHtml(getAssetOptionText(a))}</option>`).join('');
+}
+
+function getSavingLiveBalance(assetId) {
+    const snap = computeAssetSnapshotAsOf(formatYMD(new Date()), true);
+    const found = (snap.bankItems || []).find(it => it.asset.id === assetId);
+    return found ? found.currentVal : 0;
+}
+
+// [자산 현황] 상단 예·적금 만기 도래/예정 알림 배너 (안 A)
+function renderAsset5MaturityBanner(liveSnap) {
+    const bannerEl = document.getElementById('asset5MaturityBanner');
+    if (!bannerEl) return;
+
+    const snap = liveSnap || computeAssetSnapshotAsOf(formatYMD(new Date()));
+    const urgentItems = (snap.bankItems || [])
+        .filter(it => it.asset.type === '예·적금' && !it.asset.closed && !it.isMinusSurplus)
+        .map(it => ({ ...it, matInfo: getSavingMaturityBadgeInfo(it.asset) }))
+        .filter(it => it.matInfo && it.matInfo.isUrgent)
+        .sort((a, b) => a.matInfo.dDay - b.matInfo.dDay || compareKorean(a.asset.name, b.asset.name));
+
+    if (urgentItems.length === 0) {
+        bannerEl.classList.add('hidden');
+        bannerEl.innerHTML = '';
+        return;
+    }
+
+    bannerEl.classList.remove('hidden');
+    bannerEl.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
+                <span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 font-bold text-[10px] shrink-0">예·적금 만기 안내</span>
+                <span class="font-bold text-emerald-900">만기가 도래했거나 이번 달/30일 이내 만기 예정인 상품이 ${urgentItems.length}건 있습니다.</span>
+            </div>
+        </div>
+        <div class="space-y-1.5">
+            ${urgentItems.map(({ asset, currentVal, matInfo }) => `
+                <div class="bg-white/90 p-2.5 rounded-xl border border-emerald-200 flex flex-wrap justify-between items-center gap-2">
+                    <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                        <span class="px-1.5 py-0.5 rounded font-bold text-[10px] whitespace-nowrap ${matInfo.cls}">${escHtml(matInfo.text)}</span>
+                        ${getOwnerBadgeHtml(asset.owner)}
+                        ${asset.savingType ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[10px]">${escHtml(asset.savingType)}</span>` : ''}
+                        <span class="font-bold text-gray-800">${escHtml(asset.name)}</span>
+                        <span class="text-[11px] text-gray-500">만기 ${escHtml(asset.maturityDate)} · 원금 <b>${currentVal.toLocaleString()}원</b></span>
+                    </div>
+                    <button type="button" onclick="openSavingManageModal('${asset.id}', 'close')" class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold whitespace-nowrap ml-auto shrink-0">만기 처리</button>
+                </div>`).join('')}
+        </div>`;
+}
+
+// =========================================================
+// + 예·적금 가입 팝업 (신규 가입 이체 / 기존 보유 상품 등록 · 정기적금 자동 연동)
+// =========================================================
+function openAddSavingModal() {
+    const todayStr = formatYMD(new Date());
+    const curYM = todayStr.slice(0, 7);
+    const defaultOwner = db.users.includes(db.config.defaultUser) ? db.config.defaultUser : db.users[0];
+    const ownerOpts = (db.users || []).map(u => `<option value="${escHtml(u)}" ${u === defaultOwner ? 'selected' : ''}>${escHtml(u)}</option>`).join('');
+    const accOpts = getSavingCheckingAccountOptionsHtml('', false, defaultOwner);
+    const payoutOpts = getSavingCheckingAccountOptionsHtml('', true, defaultOwner);
+
+    let dayOpts = '';
+    const todayD = new Date().getDate();
+    for (let d = 1; d <= 31; d++) {
+        dayOpts += `<option value="${d}" ${d === todayD ? 'selected' : ''}>${d === 31 ? '31일 (말일)' : d + '일'}</option>`;
+    }
+
+    openCustomModal(`
+        <div class="flex justify-between items-start gap-2 border-b border-emerald-100 pb-3">
+            <div class="min-w-0 flex-1">
+                <h3 class="title-font text-lg text-emerald-900">예·적금 가입 / 등록</h3>
+                <p class="text-xs text-gray-500 mt-0.5">신규 가입(통장 즉시 이체) 또는 기존 보유 상품을 간편하게 등록합니다.</p>
+            </div>
+            <button type="button" onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600 shrink-0 whitespace-nowrap">닫기</button>
+        </div>
+
+        <div class="space-y-3 text-xs">
+            <!-- 가입 방식 선택 -->
+            <div class="grid grid-cols-2 gap-2">
+                <label class="flex items-center justify-center gap-1.5 p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/60 cursor-pointer font-bold text-emerald-900">
+                    <input type="radio" name="addSavRegMode" value="new" checked onchange="onAddSavingFormStateChange()" class="accent-emerald-600">
+                    <span>신규 가입 (통장 이체)</span>
+                </label>
+                <label class="flex items-center justify-center gap-1.5 p-2.5 rounded-xl border border-blue-200 bg-blue-50/50 cursor-pointer font-bold text-blue-900">
+                    <input type="radio" name="addSavRegMode" value="existing" onchange="onAddSavingFormStateChange()" class="accent-blue-600">
+                    <span>기존 보유 상품 등록</span>
+                </label>
+            </div>
+
+            <!-- 기본 정보 -->
+            <div class="grid grid-cols-3 gap-2">
+                <div>
+                    <label class="block font-bold text-gray-600 mb-1">소유자</label>
+                    <select id="addSavOwner" class="w-full p-2 border border-gray-300 rounded-xl bg-white font-bold">${ownerOpts}</select>
+                </div>
+                <div>
+                    <label class="block font-bold text-gray-600 mb-1">상품 유형</label>
+                    <select id="addSavType" onchange="onAddSavingFormStateChange()" class="w-full p-2 border border-gray-300 rounded-xl bg-white font-bold">
+                        <option value="정기적금">정기적금</option>
+                        <option value="예금">예금 (목돈 거치)</option>
+                        <option value="자유적금">자유적금</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-bold text-gray-600 mb-1">연 이율 (% · 선택)</label>
+                    <input type="text" inputmode="decimal" id="addSavRate" placeholder="예: 3.5" class="w-full p-2 border border-gray-300 rounded-xl bg-white text-right">
+                </div>
+            </div>
+
+            <div>
+                <label class="block font-bold text-gray-600 mb-1">상품명 (자산 이름)</label>
+                <input type="text" id="addSavName" placeholder="예: 국민 특판 정기적금, 1년 정기예금" class="w-full p-2.5 border border-gray-300 rounded-xl font-bold">
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+                <div>
+                    <label class="block font-bold text-gray-600 mb-1">가입일</label>
+                    <input type="date" id="addSavStartDate" value="${todayStr}" class="w-full p-2 border border-gray-300 rounded-xl bg-white font-bold">
+                </div>
+                <div>
+                    <label class="block font-bold text-gray-600 mb-1">만기일 (선택)</label>
+                    <input type="date" id="addSavMaturityDate" onchange="syncAddSavingAutoEndYM()" class="w-full p-2 border border-gray-300 rounded-xl bg-white font-bold">
+                </div>
+            </div>
+
+            <!-- 신규 가입: 출금 통장 + 초기 입금액 -->
+            <div id="addSavNewBox" class="bg-emerald-50/50 p-3 rounded-2xl border border-emerald-200 space-y-2.5">
+                <div class="font-bold text-emerald-900" id="addSavNewTitle">첫 회차 입금 (선택 · 입력 시 통장에서 바로 이체)</div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                        <label class="block text-[11px] font-bold text-gray-600 mb-1">출금 통장</label>
+                        <select id="addSavFromAcc" onchange="syncAddSavingPayoutDefault()" class="w-full p-2 border border-emerald-200 rounded-xl bg-white">${accOpts}</select>
+                    </div>
+                    <div>
+                        <label id="addSavInitialAmtLabel" class="block text-[11px] font-bold text-gray-600 mb-1">첫 입금액 (원 · 미입금 시 0)</label>
+                        <div class="relative">
+                            <input type="text" inputmode="numeric" id="addSavInitialAmt" oninput="formatCommaInput(this); syncAddSavingAutoStartYM()" placeholder="0" class="w-full p-2 pr-7 bg-white border border-emerald-300 rounded-xl font-bold text-right">
+                            <button type="button" onclick="clearNumericInput('addSavInitialAmt', syncAddSavingAutoStartYM)" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 text-xs font-bold">×</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 기존 보유 상품: 초기 잔액 입력 -->
+            <div id="addSavExistingBox" class="hidden bg-blue-50/50 p-3 rounded-2xl border border-blue-200 space-y-2">
+                <div class="font-bold text-blue-900">현재까지 모인 원금 (통장 잔액 변동 없음)</div>
+                <div class="relative">
+                    <input type="text" inputmode="numeric" id="addSavExistingBal" oninput="formatCommaInput(this)" placeholder="예: 3,000,000" class="w-full p-2.5 pr-8 bg-white border border-blue-300 rounded-xl text-sm font-bold text-right">
+                    <button type="button" onclick="clearNumericInput('addSavExistingBal')" class="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 text-xs font-bold">×</button>
+                </div>
+            </div>
+
+            <!-- 만기 입금 기본 통장 -->
+            <div>
+                <label class="block font-bold text-gray-600 mb-1">만기 입금 기본 통장 (선택)</label>
+                <select id="addSavPayoutAcc" class="w-full p-2 border border-gray-300 rounded-xl bg-white">${payoutOpts}</select>
+            </div>
+
+            <!-- 정기적금 전용: [정기 지출] 자동 등록 연동 -->
+            <div id="addSavAutoWrap" class="bg-purple-50/50 p-3 rounded-2xl border border-purple-200 space-y-2.5">
+                <label class="flex items-center space-x-2 cursor-pointer">
+                    <input type="checkbox" id="addSavLinkAuto" checked onchange="document.getElementById('addSavAutoFields').classList.toggle('hidden', !this.checked)" class="rounded accent-purple-600">
+                    <span class="font-bold text-purple-900">[정기 지출]에 매월 정기 납입 항목 함께 등록</span>
+                </label>
+                <div id="addSavAutoFields" class="pt-2 border-t border-purple-200 space-y-2.5">
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-[11px] font-bold text-gray-600 mb-1">월 납입액 (원)</label>
+                            <input type="text" inputmode="numeric" id="addSavMonthlyAmt" oninput="formatCommaInput(this)" placeholder="예: 300,000" class="w-full p-2 bg-white border border-purple-200 rounded-xl font-bold text-right">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-bold text-gray-600 mb-1">매월 납입일</label>
+                            <select id="addSavAutoDay" class="w-full p-2 bg-white border border-purple-200 rounded-xl font-bold">${dayOpts}</select>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <div>
+                            <label class="block text-[11px] font-bold text-gray-600 mb-1">정기 출금 계좌</label>
+                            <select id="addSavAutoFromAcc" class="w-full p-2 bg-white border border-purple-200 rounded-xl">${accOpts}</select>
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-bold text-gray-600 mb-1">적용 시작월</label>
+                            <input type="month" id="addSavAutoStartYM" value="${curYM}" class="w-full p-2 bg-white border border-purple-200 rounded-xl font-bold">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-bold text-gray-600 mb-1">종료·만기월 (선택)</label>
+                            <input type="month" id="addSavAutoEndYM" class="w-full p-2 bg-white border border-purple-200 rounded-xl">
+                        </div>
+                    </div>
+                    <label class="flex items-center space-x-2 cursor-pointer">
+                        <input type="checkbox" id="addSavAutoIncludeExp" class="rounded accent-purple-600">
+                        <span class="text-[11px] font-bold text-gray-700">지출 분석(고정비)에 포함</span>
+                    </label>
+                </div>
+            </div>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2 border-t border-gray-100">
+            <button type="button" onclick="closeCustomModal()" class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs whitespace-nowrap">취소</button>
+            <button type="button" onclick="confirmAddSaving()" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-sm whitespace-nowrap">예·적금 등록 확정</button>
+        </div>`);
+
+    syncAddSavingPayoutDefault();
+    onAddSavingFormStateChange();
+}
+
+function syncAddSavingPayoutDefault() {
+    const fromVal = document.getElementById('addSavFromAcc')?.value || '';
+    const payoutSel = document.getElementById('addSavPayoutAcc');
+    const autoFromSel = document.getElementById('addSavAutoFromAcc');
+    if (payoutSel && !payoutSel.value && fromVal) payoutSel.value = fromVal;
+    if (autoFromSel && fromVal) autoFromSel.value = fromVal;
+}
+
+function syncAddSavingAutoEndYM() {
+    const matDate = document.getElementById('addSavMaturityDate')?.value || '';
+    const endYM = document.getElementById('addSavAutoEndYM');
+    if (matDate && endYM) endYM.value = matDate.slice(0, 7);
+}
+
+function syncAddSavingAutoStartYM() {
+    const mode = document.querySelector('input[name="addSavRegMode"]:checked')?.value || 'new';
+    const startDate = document.getElementById('addSavStartDate')?.value || formatYMD(new Date());
+    const initAmt = parseCommaNumber(document.getElementById('addSavInitialAmt')?.value);
+    const startEl = document.getElementById('addSavAutoStartYM');
+    if (!startEl) return;
+    const [sy, sm] = startDate.slice(0, 7).split('-').map(Number);
+    if (mode === 'new' && initAmt > 0) {
+        const next = addMonthToYM(sy, sm, 1);
+        startEl.value = formatYM(next.y, next.m);
+        const mAmtEl = document.getElementById('addSavMonthlyAmt');
+        if (mAmtEl && !mAmtEl.value) mAmtEl.value = formatNumberToInput(initAmt);
+    } else {
+        startEl.value = formatYM(sy, sm);
+    }
+}
+
+function onAddSavingFormStateChange() {
+    const mode = document.querySelector('input[name="addSavRegMode"]:checked')?.value || 'new';
+    const sType = document.getElementById('addSavType')?.value || '정기적금';
+    const isNew = (mode === 'new');
+
+    document.getElementById('addSavNewBox')?.classList.toggle('hidden', !isNew);
+    document.getElementById('addSavExistingBox')?.classList.toggle('hidden', isNew);
+    document.getElementById('addSavAutoWrap')?.classList.toggle('hidden', sType !== '정기적금');
+
+    const titleEl = document.getElementById('addSavNewTitle');
+    const labelEl = document.getElementById('addSavInitialAmtLabel');
+    if (sType === '예금') {
+        if (titleEl) titleEl.textContent = '예금 가입 이체 (출금 통장에서 즉시 이체)';
+        if (labelEl) labelEl.textContent = '예치 금액 (원 · 필수)';
+    } else {
+        if (titleEl) titleEl.textContent = '첫 회차 입금 (선택 · 입력 시 통장에서 바로 이체)';
+        if (labelEl) labelEl.textContent = '첫 입금액 (원 · 미입금 시 0)';
+    }
+    syncAddSavingAutoStartYM();
+}
+
+function confirmAddSaving() {
+    const mode = document.querySelector('input[name="addSavRegMode"]:checked')?.value || 'new';
+    const owner = document.getElementById('addSavOwner')?.value || db.users[0];
+    const savingType = document.getElementById('addSavType')?.value || '정기적금';
+    const name = (document.getElementById('addSavName')?.value || '').trim();
+    const startDate = document.getElementById('addSavStartDate')?.value || formatYMD(new Date());
+    const maturityDate = document.getElementById('addSavMaturityDate')?.value || '';
+    const interestRate = (document.getElementById('addSavRate')?.value || '').trim();
+    const payoutAccount = document.getElementById('addSavPayoutAcc')?.value || '';
+
+    if (!name) return alert('예·적금 상품명을 입력해 주세요.');
+    if (maturityDate && startDate && maturityDate < startDate) {
+        return alert('만기일은 가입일보다 같거나 이후 날짜로 입력해 주세요.');
+    }
+
+    const fromAcc = document.getElementById('addSavFromAcc')?.value || '';
+    const initTransferAmt = parseCommaNumber(document.getElementById('addSavInitialAmt')?.value);
+    const existingBal = parseCommaNumber(document.getElementById('addSavExistingBal')?.value);
+
+    if (mode === 'new') {
+        if (savingType === '예금' && initTransferAmt <= 0) {
+            return alert('예금 신규 가입 시 예치 금액을 1원 이상 입력해 주세요.');
+        }
+        if (initTransferAmt > 0 && !fromAcc) {
+            return alert('출금 통장을 선택해 주세요.');
+        }
+    }
+
+    const wantAuto = (savingType === '정기적금') && !!document.getElementById('addSavLinkAuto')?.checked;
+    const autoMonthlyAmt = parseCommaNumber(document.getElementById('addSavMonthlyAmt')?.value);
+    const autoFromAcc = document.getElementById('addSavAutoFromAcc')?.value || fromAcc;
+    const autoDay = Number(document.getElementById('addSavAutoDay')?.value) || 1;
+    const autoStartYM = document.getElementById('addSavAutoStartYM')?.value || startDate.slice(0, 7);
+    const autoEndYM = document.getElementById('addSavAutoEndYM')?.value || (maturityDate ? maturityDate.slice(0, 7) : '');
+    const autoIncludeExp = !!document.getElementById('addSavAutoIncludeExp')?.checked;
+
+    if (wantAuto) {
+        if (autoMonthlyAmt <= 0) return alert('정기적금 월 납입액을 1원 이상 입력해 주세요.');
+        if (!autoFromAcc) return alert('정기적금 출금 계좌를 선택해 주세요.');
+    }
+
+    const newId = 'B_' + Date.now();
+    const newAsset = {
+        id: newId,
+        group: 'bank',
+        owner,
+        type: '예·적금',
+        name,
+        initBalance: mode === 'existing' ? existingBal : 0,
+        closed: false,
+        closedDate: '',
+        savingType,
+        startDate,
+        maturityDate,
+        interestRate,
+        payoutAccount: payoutAccount || (mode === 'new' ? fromAcc : '')
+    };
+    db.assets.push(newAsset);
+
+    const catInfo = getSavingTransferCategoryInfo();
+    if (mode === 'new' && initTransferAmt > 0) {
+        db.transactions.push({
+            id: 'TX_SAV_NEW_' + Date.now(),
+            date: startDate,
+            user: owner,
+            type: catInfo.typeName,
+            catMain: catInfo.catMain,
+            catSub: catInfo.catSub,
+            method: fromAcc,
+            targetAsset: newId,
+            memo: savingType === '예금' ? `[예금 가입] ${name}` : `[${savingType} 첫 납입] ${name}`,
+            amount: initTransferAmt,
+            installmentMonths: 1
+        });
+    }
+
+    if (wantAuto) {
+        if (!Array.isArray(db.autoTransfers)) db.autoTransfers = [];
+        db.autoTransfers.push({
+            id: 'AT_' + (Date.now() + 1),
+            name,
+            user: owner,
+            type: catInfo.typeName,
+            catMain: catInfo.catMain,
+            catSub: catInfo.catSub,
+            method: autoFromAcc,
+            targetAsset: newId,
+            includeInExpense: autoIncludeExp,
+            usePreTransfer: false,
+            preTransferFrom: '',
+            preTransferDay: 1,
+            cycleType: 'monthly',
+            specificMonths: [],
+            dayOfMonth: autoDay,
+            amountType: 'fixed',
+            amount: autoMonthlyAmt,
+            note: maturityDate ? `만기일 ${maturityDate}` : '',
+            startYM: autoStartYM,
+            endYM: autoEndYM,
+            shiftBusinessDay: true,
+            active: true,
+            installmentMonths: 1
+        });
+    }
+
+    asset5ExpandedBank.saving = true;
+    closeCustomModal();
+    saveDb();
+}
+
+// =========================================================
+// 예·적금 통합 관리 팝업 (4탭: 추가 납입 · 일부 인출 · 만기/해지 · 정보/보정)
+// =========================================================
+function openSavingManageModal(assetId, tab = '') {
+    const asset = findAsset(assetId);
+    if (!asset || asset.type !== '예·적금') return;
+
+    const currentVal = getSavingLiveBalance(asset.id);
+    const matInfo = getSavingMaturityBadgeInfo(asset);
+    const activeTab = tab || (
+        (matInfo && matInfo.dDay <= 0)
+            ? 'close'
+            : (asset.savingType === '예금' ? 'info' : 'deposit')
+    );
+
+    const todayStr = formatYMD(new Date());
+    const linkedAts = getSavingLinkedAutoTransfers(asset.id, true);
+    const accOpts = getSavingCheckingAccountOptionsHtml(asset.payoutAccount || '', false, asset.owner);
+    const payoutOpts = getSavingCheckingAccountOptionsHtml(asset.payoutAccount || '', true, asset.owner);
+
+    const tabsMeta = [
+        { key: 'deposit', label: '추가 납입' },
+        { key: 'withdraw', label: '일부 인출' },
+        { key: 'close', label: '만기 · 해지' },
+        { key: 'info', label: '정보 · 보정' }
+    ];
+    const tabBarHtml = tabsMeta.map(t => {
+        const isAct = (t.key === activeTab);
+        const cls = isAct
+            ? 'bg-emerald-600 text-white shadow-sm'
+            : 'bg-gray-100 text-gray-600 hover:bg-gray-200';
+        return `<button type="button" onclick="openSavingManageModal('${asset.id}', '${t.key}')" class="py-1.5 px-2 rounded-xl text-[11px] font-bold transition whitespace-nowrap ${cls}">${t.label}</button>`;
+    }).join('');
+
+    let tabBodyHtml = '';
+
+    if (activeTab === 'deposit') {
+        tabBodyHtml = `
+            <div class="space-y-3 text-xs">
+                <p class="text-[11px] text-gray-500">출금 통장에서 <b>${escHtml(asset.name)}</b> 계좌로 추가 납입(이체)합니다. [지출 분석] 저축 달성 현황에도 자동 반영됩니다.</p>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="block font-bold text-gray-600 mb-1">납입일</label>
+                        <input type="date" id="savDepDate" value="${todayStr}" class="w-full p-2 border border-gray-300 rounded-xl font-bold">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-gray-600 mb-1">출금 통장</label>
+                        <select id="savDepFrom" class="w-full p-2 border border-gray-300 rounded-xl bg-white">${accOpts}</select>
+                    </div>
+                </div>
+                <div>
+                    <label class="block font-bold text-gray-600 mb-1">납입 금액 (원)</label>
+                    <div class="relative">
+                        <input type="text" inputmode="numeric" id="savDepAmt" oninput="formatCommaInput(this)" placeholder="납입할 금액 입력" class="w-full p-2.5 pr-8 border border-emerald-300 rounded-xl text-sm font-bold text-right">
+                        <button type="button" onclick="clearNumericInput('savDepAmt')" class="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 text-xs font-bold">×</button>
+                    </div>
+                </div>
+                <div>
+                    <label class="block font-bold text-gray-600 mb-1">메모</label>
+                    <input type="text" id="savDepMemo" value="${escHtml(`[${asset.savingType || '예·적금'} 납입] ${asset.name}`)}" class="w-full p-2 border border-gray-300 rounded-xl">
+                </div>
+                <div class="flex justify-end gap-2 pt-2 border-t border-gray-100">
+                    <button type="button" onclick="closeCustomModal()" class="px-4 py-2 bg-gray-100 text-gray-700 font-bold rounded-xl text-xs">닫기</button>
+                    <button type="button" onclick="confirmSavingDeposit('${asset.id}')" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-sm">납입 반영</button>
+                </div>
+            </div>`;
+    } else if (activeTab === 'withdraw') {
+        tabBodyHtml = `
+            <div class="space-y-3 text-xs">
+                <p class="text-[11px] text-gray-500">상품을 해지하지 않고 원금 중 일부만 출금 통장으로 돌려받습니다. 연결된 정기 지출은 그대로 유지됩니다.</p>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="block font-bold text-gray-600 mb-1">인출일</label>
+                        <input type="date" id="savWdDate" value="${todayStr}" class="w-full p-2 border border-gray-300 rounded-xl font-bold">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-gray-600 mb-1">입금 받을 통장</label>
+                        <select id="savWdTo" class="w-full p-2 border border-gray-300 rounded-xl bg-white">${accOpts}</select>
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="block font-bold text-gray-600 mb-1">인출 원금 (원)</label>
+                        <div class="relative">
+                            <input type="text" inputmode="numeric" id="savWdPrincipal" oninput="formatCommaInput(this); updateSavingWithdrawPreview(${currentVal})" placeholder="인출할 원금" class="w-full p-2 pr-7 border border-blue-300 rounded-xl font-bold text-right">
+                            <button type="button" onclick="clearNumericInput('savWdPrincipal', () => updateSavingWithdrawPreview(${currentVal}))" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 text-xs font-bold">×</button>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block font-bold text-gray-600 mb-1">발생 이자 (선택 · 0원)</label>
+                        <div class="relative">
+                            <input type="text" inputmode="numeric" id="savWdInterest" oninput="formatCommaInput(this); updateSavingWithdrawPreview(${currentVal})" value="0" placeholder="0" class="w-full p-2 pr-7 border border-gray-300 rounded-xl font-bold text-right">
+                            <button type="button" onclick="clearNumericInput('savWdInterest', () => updateSavingWithdrawPreview(${currentVal}))" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 text-xs font-bold">×</button>
+                        </div>
+                    </div>
+                </div>
+                <div id="savWdPreview" class="bg-blue-50/50 p-2.5 rounded-xl border border-blue-100 text-[11px] text-gray-600">현재 잔액 ${currentVal.toLocaleString()}원 중 일부 원금을 인출합니다.</div>
+                <div>
+                    <label class="block font-bold text-gray-600 mb-1">메모</label>
+                    <input type="text" id="savWdMemo" value="${escHtml(`[일부 인출] ${asset.name}`)}" class="w-full p-2 border border-gray-300 rounded-xl">
+                </div>
+                <div class="flex justify-end gap-2 pt-2 border-t border-gray-100">
+                    <button type="button" onclick="closeCustomModal()" class="px-4 py-2 bg-gray-100 text-gray-700 font-bold rounded-xl text-xs">닫기</button>
+                    <button type="button" onclick="confirmSavingPartialWithdraw('${asset.id}', ${currentVal})" class="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white font-bold rounded-xl text-xs shadow-sm">일부 인출 반영</button>
+                </div>
+            </div>`;
+    } else if (activeTab === 'close') {
+        const defaultKind = (matInfo && matInfo.dDay <= 30) ? 'maturity' : (asset.maturityDate ? 'maturity' : 'early_cancel');
+        const defaultDate = (defaultKind === 'maturity' && asset.maturityDate && asset.maturityDate <= todayStr) ? asset.maturityDate : todayStr;
+        const linkedNotice = linkedAts.length > 0
+            ? `<div class="bg-amber-50 border border-amber-200 rounded-xl p-2.5 text-[11px] text-amber-900">
+                   연결된 활성 <b>[정기 지출] ${linkedAts.length}건</b>(${escHtml(linkedAts.map(x => x.name).join(', '))})도 함께 자동 종료됩니다.
+               </div>`
+            : '';
+
+        tabBodyHtml = `
+            <div class="space-y-3 text-xs">
+                <div class="grid grid-cols-2 gap-2">
+                    <label class="flex items-center justify-center gap-1.5 p-2 rounded-xl border border-emerald-200 bg-emerald-50/60 cursor-pointer font-bold text-emerald-900">
+                        <input type="radio" name="savCloseKind" value="maturity" ${defaultKind === 'maturity' ? 'checked' : ''} onchange="updateSavingClosePreview(${currentVal})" class="accent-emerald-600">
+                        <span>만기 수령</span>
+                    </label>
+                    <label class="flex items-center justify-center gap-1.5 p-2 rounded-xl border border-amber-200 bg-amber-50/60 cursor-pointer font-bold text-amber-900">
+                        <input type="radio" name="savCloseKind" value="early_cancel" ${defaultKind === 'early_cancel' ? 'checked' : ''} onchange="updateSavingClosePreview(${currentVal})" class="accent-amber-600">
+                        <span>중도 해지 (해약)</span>
+                    </label>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="block font-bold text-gray-600 mb-1">수령일 (해지일)</label>
+                        <input type="date" id="savCloseDate" value="${defaultDate}" class="w-full p-2 border border-gray-300 rounded-xl font-bold">
+                    </div>
+                    <div>
+                        <label class="block font-bold text-gray-600 mb-1">입금 받을 통장</label>
+                        <select id="savCloseTo" class="w-full p-2 border border-gray-300 rounded-xl bg-white">${accOpts}</select>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="block font-bold text-gray-600 mb-1">수령 원금 (원)</label>
+                        <div class="relative">
+                            <input type="text" inputmode="numeric" id="savClosePrincipal" oninput="formatCommaInput(this); updateSavingClosePreview(${currentVal})" value="${formatNumberToInput(currentVal, true)}" class="w-full p-2 pr-7 border border-emerald-300 rounded-xl font-bold text-right">
+                            <button type="button" onclick="clearNumericInput('savClosePrincipal', () => updateSavingClosePreview(${currentVal}))" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 text-xs font-bold">×</button>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block font-bold text-gray-600 mb-1">세후 이자 (원 · 수입 기록)</label>
+                        <div class="relative">
+                            <input type="text" inputmode="numeric" id="savCloseInterest" oninput="formatCommaInput(this); updateSavingClosePreview(${currentVal})" value="0" placeholder="0" class="w-full p-2 pr-7 border border-blue-300 rounded-xl font-bold text-right">
+                            <button type="button" onclick="clearNumericInput('savCloseInterest', () => updateSavingClosePreview(${currentVal}))" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 text-xs font-bold">×</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="savClosePreviewBox" class="bg-emerald-50/60 p-3 rounded-xl border border-emerald-200 text-xs space-y-1"></div>
+                ${linkedNotice}
+                <p class="text-[11px] text-gray-400">확정 시 원금 회수 이체 + 세후 이자 수입 기록 후 상품은 [해지(보관)] 처리됩니다. 실수 시 [만기·해지 보관함]에서 원복할 수 있습니다.</p>
+
+                <div class="flex justify-end gap-2 pt-2 border-t border-gray-100">
+                    <button type="button" onclick="closeCustomModal()" class="px-4 py-2 bg-gray-100 text-gray-700 font-bold rounded-xl text-xs">닫기</button>
+                    <button type="button" onclick="confirmSavingClose('${asset.id}', ${currentVal})" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-sm">처리 확정</button>
+                </div>
+            </div>`;
+    } else {
+        // info tab (정보 수정 + 잔액 보정)
+        tabBodyHtml = `
+            <div class="space-y-4 text-xs">
+                <div class="space-y-2.5">
+                    <div class="font-bold text-gray-700">예·적금 상세 정보 수정</div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-[11px] font-bold text-gray-600 mb-1">상품 유형</label>
+                            <select id="savInfoType" class="w-full p-2 border border-gray-300 rounded-xl bg-white font-bold">
+                                <option value="" ${!asset.savingType ? 'selected' : ''}>(선택 안 함)</option>
+                                <option value="예금" ${asset.savingType === '예금' ? 'selected' : ''}>예금</option>
+                                <option value="정기적금" ${asset.savingType === '정기적금' ? 'selected' : ''}>정기적금</option>
+                                <option value="자유적금" ${asset.savingType === '자유적금' ? 'selected' : ''}>자유적금</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-bold text-gray-600 mb-1">연 이율 (% · 참고)</label>
+                            <input type="text" inputmode="decimal" id="savInfoRate" value="${escHtml(asset.interestRate || '')}" placeholder="예: 3.5" class="w-full p-2 border border-gray-300 rounded-xl text-right">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-[11px] font-bold text-gray-600 mb-1">가입일</label>
+                            <input type="date" id="savInfoStart" value="${escHtml(asset.startDate || '')}" class="w-full p-2 border border-gray-300 rounded-xl bg-white">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-bold text-gray-600 mb-1">만기일</label>
+                            <input type="date" id="savInfoMaturity" value="${escHtml(asset.maturityDate || '')}" class="w-full p-2 border border-gray-300 rounded-xl bg-white">
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-bold text-gray-600 mb-1">만기 입금 기본 통장</label>
+                        <select id="savInfoPayout" class="w-full p-2 border border-gray-300 rounded-xl bg-white">${payoutOpts}</select>
+                    </div>
+                    <div class="flex justify-end">
+                        <button type="button" onclick="saveSavingInfoUpdate('${asset.id}')" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-sm">상품 정보 저장</button>
+                    </div>
+                </div>
+
+                <div class="pt-3 border-t border-gray-200 space-y-2">
+                    <div class="font-bold text-gray-700">잔액 보정 (통계 영향 없이 현재 원금 맞추기)</div>
+                    <div class="flex items-center gap-2">
+                        <div class="relative flex-1">
+                            <input type="text" inputmode="numeric" id="savInfoAdjustBal" oninput="formatCommaInput(this)" value="${formatNumberToInput(currentVal, true)}" placeholder="실제 원금 입력" class="w-full p-2 pr-7 border border-blue-300 rounded-xl font-bold text-right">
+                            <button type="button" onclick="clearNumericInput('savInfoAdjustBal')" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 text-xs font-bold">×</button>
+                        </div>
+                        <button type="button" onclick="saveSavingInlineBalanceAdjust('${asset.id}', ${currentVal})" class="px-3.5 py-2 bg-blue-500 hover:bg-blue-600 text-white font-bold rounded-xl text-xs whitespace-nowrap shrink-0">잔액 맞추기</button>
+                    </div>
+                </div>
+            </div>`;
+    }
+
+    const subMetaParts = [];
+    if (asset.startDate) subMetaParts.push(`가입 ${asset.startDate}`);
+    if (asset.maturityDate) subMetaParts.push(`만기 ${asset.maturityDate}`);
+    if (asset.interestRate) subMetaParts.push(`연 ${asset.interestRate}%`);
+
+    openCustomModal(`
+        <div class="flex justify-between items-start gap-2 border-b border-emerald-100 pb-3">
+            <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                    ${getOwnerBadgeHtml(asset.owner)}
+                    <span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[10px]">${escHtml(asset.savingType || '예·적금')}</span>
+                    <h3 class="title-font text-xl text-emerald-900 truncate">${escHtml(asset.name)}</h3>
+                    ${matInfo && matInfo.isUrgent ? `<span class="px-1.5 py-0.5 rounded font-bold text-[10px] ${matInfo.cls}">${escHtml(matInfo.text)}</span>` : ''}
+                </div>
+                <div class="text-[11px] text-gray-500 mt-0.5">
+                    현재 누적 원금 <b class="text-gray-800">${currentVal.toLocaleString()}원</b>${subMetaParts.length ? ' · ' + escHtml(subMetaParts.join(' · ')) : ''}
+                </div>
+            </div>
+            <button type="button" onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600 shrink-0 whitespace-nowrap">닫기</button>
+        </div>
+
+        <div class="grid grid-cols-4 gap-1.5">${tabBarHtml}</div>
+        ${tabBodyHtml}`);
+
+    if (activeTab === 'close') updateSavingClosePreview(currentVal);
+}
+
+function confirmSavingDeposit(assetId) {
+    const asset = findAsset(assetId);
+    if (!asset) return;
+    const date = document.getElementById('savDepDate')?.value || '';
+    const fromAcc = document.getElementById('savDepFrom')?.value || '';
+    const amount = parseCommaNumber(document.getElementById('savDepAmt')?.value);
+    const memo = (document.getElementById('savDepMemo')?.value || '').trim() || `[예·적금 납입] ${asset.name}`;
+
+    if (!date) return alert('납입일을 선택해 주세요.');
+    if (!fromAcc) return alert('출금 통장을 선택해 주세요.');
+    if (amount <= 0) return alert('납입 금액을 1원 이상 입력해 주세요.');
+
+    const catInfo = getSavingTransferCategoryInfo();
+    db.transactions.push({
+        id: 'TX_SAV_DEP_' + Date.now(),
+        date,
+        user: asset.owner || db.config.defaultUser || db.users[0],
+        type: catInfo.typeName,
+        catMain: catInfo.catMain,
+        catSub: catInfo.catSub,
+        method: fromAcc,
+        targetAsset: asset.id,
+        memo,
+        amount,
+        installmentMonths: 1
+    });
+
+    closeCustomModal();
+    saveDb();
+}
+
+function updateSavingWithdrawPreview(currentVal) {
+    const el = document.getElementById('savWdPreview');
+    if (!el) return;
+    const principal = parseCommaNumber(document.getElementById('savWdPrincipal')?.value);
+    const interest = parseCommaNumber(document.getElementById('savWdInterest')?.value);
+    const total = principal + interest;
+    if (principal > currentVal) {
+        el.innerHTML = `<span class="text-rose-600 font-bold">인출 원금이 현재 잔액(${currentVal.toLocaleString()}원)을 초과했습니다.</span>`;
+        return;
+    }
+    if (principal <= 0) {
+        el.textContent = `현재 잔액 ${currentVal.toLocaleString()}원 중 일부 원금을 인출합니다.`;
+        return;
+    }
+    const remain = Math.max(0, currentVal - principal);
+    el.innerHTML = `총 통장 입금액 <b class="text-blue-700">${total.toLocaleString()}원</b> (원금 ${principal.toLocaleString()}원${interest > 0 ? ` + 이자 ${interest.toLocaleString()}원` : ''}) · 인출 후 잔액 <b>${remain.toLocaleString()}원</b>`;
+}
+
+function confirmSavingPartialWithdraw(assetId, currentVal) {
+    const asset = findAsset(assetId);
+    if (!asset) return;
+    const date = document.getElementById('savWdDate')?.value || '';
+    const toAcc = document.getElementById('savWdTo')?.value || '';
+    const principal = parseCommaNumber(document.getElementById('savWdPrincipal')?.value);
+    const interest = parseCommaNumber(document.getElementById('savWdInterest')?.value);
+    const memo = (document.getElementById('savWdMemo')?.value || '').trim() || `[일부 인출] ${asset.name}`;
+
+    if (!date) return alert('인출일을 선택해 주세요.');
+    if (!toAcc) return alert('입금 받을 통장을 선택해 주세요.');
+    if (principal <= 0) return alert('인출 원금을 1원 이상 입력해 주세요.');
+    if (principal > currentVal) return alert(`인출 원금은 현재 잔액(${currentVal.toLocaleString()}원)을 초과할 수 없습니다.`);
+
+    const trCat = getSavingTransferCategoryInfo();
+    const user = asset.owner || db.config.defaultUser || db.users[0];
+    db.transactions.push({
+        id: 'TX_SAV_WD_' + Date.now(),
+        date,
+        user,
+        type: trCat.typeName,
+        catMain: trCat.catMain,
+        catSub: trCat.catSub,
+        method: asset.id,
+        targetAsset: toAcc,
+        memo,
+        amount: principal,
+        installmentMonths: 1
+    });
+
+    if (interest > 0) {
+        const incCat = getSavingInterestCategoryInfo();
+        db.transactions.push({
+            id: 'TX_SAV_WDI_' + (Date.now() + 1),
+            date,
+            user,
+            type: incCat.typeName,
+            catMain: incCat.catMain,
+            catSub: incCat.catSub,
+            method: toAcc,
+            targetAsset: '',
+            memo: `[일부 인출 이자] ${asset.name}`,
+            amount: interest,
+            installmentMonths: 1
+        });
+    }
+
+    closeCustomModal();
+    saveDb();
+}
+
+function updateSavingClosePreview(currentVal) {
+    const box = document.getElementById('savClosePreviewBox');
+    if (!box) return;
+    const kind = document.querySelector('input[name="savCloseKind"]:checked')?.value || 'maturity';
+    const principal = parseCommaNumber(document.getElementById('savClosePrincipal')?.value);
+    const interest = parseCommaNumber(document.getElementById('savCloseInterest')?.value);
+    const total = principal + interest;
+    const diff = currentVal - principal;
+
+    const kindLabel = kind === 'early_cancel' ? '중도 해지' : '만기 수령';
+    const diffHint = diff === 0
+        ? `<div class="text-[11px] text-emerald-700">처리 후 예·적금 잔액이 정확히 0원이 됩니다.</div>`
+        : `<div class="text-[11px] text-amber-800 font-bold">※ 현재 계산 원금(${currentVal.toLocaleString()}원)과 ${Math.abs(diff).toLocaleString()}원 차이가 있습니다. 필요 시 [정보·보정]에서 먼저 잔액을 맞춰 주세요.</div>`;
+
+    box.innerHTML = `
+        <div class="flex justify-between items-baseline">
+            <span class="font-bold text-emerald-900">${kindLabel} 총 통장 입금액</span>
+            <span class="text-lg font-bold text-blue-600">+${total.toLocaleString()}원</span>
+        </div>
+        <div class="text-[11px] text-gray-600">원금 회수 ${principal.toLocaleString()}원 (이체) ${interest > 0 ? `+ 세후 이자 ${interest.toLocaleString()}원 (수입 · 이자·배당)` : '(이자 없음)'}</div>
+        ${diffHint}`;
+}
+
+function confirmSavingClose(assetId, currentVal) {
+    const asset = findAsset(assetId);
+    if (!asset) return;
+    const kind = document.querySelector('input[name="savCloseKind"]:checked')?.value || 'maturity';
+    const date = document.getElementById('savCloseDate')?.value || '';
+    const toAcc = document.getElementById('savCloseTo')?.value || '';
+    const principal = parseCommaNumber(document.getElementById('savClosePrincipal')?.value);
+    const interest = parseCommaNumber(document.getElementById('savCloseInterest')?.value);
+
+    if (!date) return alert('수령일(해지일)을 선택해 주세요.');
+    if (!toAcc) return alert('입금 받을 통장을 선택해 주세요.');
+    if (principal <= 0 && interest <= 0) return alert('수령 원금 또는 세후 이자를 입력해 주세요.');
+
+    const kindLabel = kind === 'early_cancel' ? '중도해지' : '만기';
+    const user = asset.owner || db.config.defaultUser || db.users[0];
+    const nowTs = Date.now();
+    let principalTxId = '';
+    let interestTxId = '';
+
+    if (principal > 0) {
+        const trCat = getSavingTransferCategoryInfo();
+        principalTxId = 'TX_SAV_CL_P_' + nowTs;
+        db.transactions.push({
+            id: principalTxId,
+            date,
+            user,
+            type: trCat.typeName,
+            catMain: trCat.catMain,
+            catSub: trCat.catSub,
+            method: asset.id,
+            targetAsset: toAcc,
+            memo: `[${kindLabel} 원금 수령] ${asset.name}`,
+            amount: principal,
+            installmentMonths: 1,
+            linkedSavingClosureAssetId: asset.id
+        });
+    }
+
+    if (interest > 0) {
+        const incCat = getSavingInterestCategoryInfo();
+        interestTxId = 'TX_SAV_CL_I_' + (nowTs + 1);
+        db.transactions.push({
+            id: interestTxId,
+            date,
+            user,
+            type: incCat.typeName,
+            catMain: incCat.catMain,
+            catSub: incCat.catSub,
+            method: toAcc,
+            targetAsset: '',
+            memo: `[${kindLabel} 이자] ${asset.name}`,
+            amount: interest,
+            installmentMonths: 1,
+            linkedSavingClosureAssetId: asset.id
+        });
+    }
+
+    // 연결된 활성 [정기 지출] 자동 종료 및 원복용 이전 상태 저장
+    const closeYM = date.slice(0, 7);
+    const endedAutoTransfers = [];
+    getSavingLinkedAutoTransfers(asset.id, true).forEach(at => {
+        endedAutoTransfers.push({
+            id: at.id,
+            prevEndYM: at.endYM || '',
+            prevActive: at.active !== false
+        });
+        at.active = false;
+        if (!at.endYM || at.endYM > closeYM) {
+            at.endYM = closeYM;
+        }
+    });
+
+    asset.payoutAccount = toAcc;
+    asset.closed = true;
+    asset.closedDate = date;
+    asset.closureRecord = {
+        kind,
+        date,
+        principal,
+        interest,
+        payoutAccount: toAcc,
+        principalTxId,
+        interestTxId,
+        endedAutoTransfers
+    };
+
+    closeCustomModal();
+    saveDb();
+}
+
+function saveSavingInfoUpdate(assetId) {
+    const asset = findAsset(assetId);
+    if (!asset) return;
+    const startDate = document.getElementById('savInfoStart')?.value || '';
+    const maturityDate = document.getElementById('savInfoMaturity')?.value || '';
+    if (startDate && maturityDate && maturityDate < startDate) {
+        return alert('만기일은 가입일보다 같거나 이후 날짜로 입력해 주세요.');
+    }
+    asset.savingType = document.getElementById('savInfoType')?.value || '';
+    asset.interestRate = (document.getElementById('savInfoRate')?.value || '').trim();
+    asset.startDate = startDate;
+    asset.maturityDate = maturityDate;
+    asset.payoutAccount = document.getElementById('savInfoPayout')?.value || '';
+    closeCustomModal();
+    saveDb();
+}
+
+function saveSavingInlineBalanceAdjust(assetId, currentVal) {
+    const asset = findAsset(assetId);
+    if (!asset) return;
+    const targetVal = parseCommaNumber(document.getElementById('savInfoAdjustBal')?.value);
+    const diff = targetVal - currentVal;
+    asset.initBalance = (Number(asset.initBalance) || 0) + diff;
+    closeCustomModal();
+    saveDb();
+}
+
+// =========================================================
+// 만기·해지된 예·적금 보관함 팝업 & 원클릭 원복
+// =========================================================
+function openClosedSavingsHistoryModal() {
+    const list = (db.assets || [])
+        .filter(a => a.group === 'bank' && a.type === '예·적금' && a.closed && a.closureRecord && matchesGlobalUser(a.owner))
+        .sort((a, b) => String(b.closureRecord.date || b.closedDate || '').localeCompare(String(a.closureRecord.date || a.closedDate || '')));
+
+    const rowsHtml = list.length === 0
+        ? `<div class="text-xs text-gray-400 py-6 text-center bg-gray-50 rounded-xl">만기·해지 처리된 예·적금 이력이 없습니다.</div>`
+        : `<div class="space-y-2 max-h-[340px] overflow-y-auto pr-1">${list.map(a => {
+            const cr = a.closureRecord;
+            const kindBadge = cr.kind === 'early_cancel'
+                ? `<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px]">중도 해지</span>`
+                : `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">만기 수령</span>`;
+            const total = (Number(cr.principal) || 0) + (Number(cr.interest) || 0);
+            const atCnt = Array.isArray(cr.endedAutoTransfers) ? cr.endedAutoTransfers.length : 0;
+            return `
+                <div class="bg-gray-50 p-3 rounded-xl border border-gray-200 space-y-1.5 text-xs">
+                    <div class="flex justify-between items-center gap-2">
+                        <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                            ${kindBadge}
+                            ${getOwnerBadgeHtml(a.owner)}
+                            <span class="font-bold text-sm text-gray-800 truncate">${escHtml(a.name)}</span>
+                        </div>
+                        <button type="button" onclick="undoSavingClosure('${a.id}', true)" class="px-2.5 py-1 bg-purple-50 hover:bg-purple-100 border border-purple-200 text-purple-800 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0">원복하기</button>
+                    </div>
+                    <div class="text-[11px] text-gray-600 flex flex-wrap justify-between gap-1">
+                        <span>처리일 ${escHtml(cr.date || a.closedDate || '-')} · 입금: ${getAsset5LabelHtml(cr.payoutAccount)}</span>
+                        <span class="font-bold text-blue-600">총 +${total.toLocaleString()}원</span>
+                    </div>
+                    <div class="text-[10px] text-gray-400">
+                        원금 ${Number(cr.principal || 0).toLocaleString()}원${Number(cr.interest || 0) > 0 ? ` · 세후 이자 ${Number(cr.interest).toLocaleString()}원` : ''}${atCnt > 0 ? ` · 정기 지출 ${atCnt}건 종료됨` : ''}
+                    </div>
+                </div>`;
+        }).join('')}</div>`;
+
+    openCustomModal(`
+        <div class="flex justify-between items-start gap-2 border-b border-blue-100 pb-3">
+            <div class="min-w-0 flex-1">
+                <h3 class="title-font text-lg text-blue-900">만기 · 해지된 예·적금 보관함</h3>
+                <p class="text-xs text-gray-500 mt-0.5">실수로 만기·해지 처리한 상품은 [원복하기]로 한 번에 되돌릴 수 있습니다.</p>
+            </div>
+            <button type="button" onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600 shrink-0 whitespace-nowrap">닫기</button>
+        </div>
+        ${rowsHtml}
+        <div class="flex justify-end pt-2 border-t border-gray-100">
+            <button type="button" onclick="closeCustomModal()" class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs">닫기</button>
+        </div>`);
+}
+
+function undoSavingClosure(assetId, fromHistoryModal = false) {
+    const asset = findAsset(assetId);
+    if (!asset || !asset.closureRecord) return;
+    const cr = asset.closureRecord;
+    const kindLabel = cr.kind === 'early_cancel' ? '중도 해지' : '만기 수령';
+    const atList = Array.isArray(cr.endedAutoTransfers) ? cr.endedAutoTransfers : [];
+
+    const summaryLines = [
+        `[${asset.name}] ${kindLabel}(${cr.date || '-'}) 처리를 원복하시겠습니까?`,
+        '',
+        `- 원금 회수 이체 삭제 (${Number(cr.principal || 0).toLocaleString()}원)`
+    ];
+    if (Number(cr.interest || 0) > 0) {
+        summaryLines.push(`- 세후 이자 수입 삭제 (${Number(cr.interest).toLocaleString()}원)`);
+    }
+    summaryLines.push(`- [${asset.name}] 자산을 [사용 중] 상태로 복구`);
+    if (atList.length > 0) {
+        summaryLines.push(`- 함께 종료된 [정기 지출] ${atList.length}건 재활성화`);
+    }
+
+    if (!confirm(summaryLines.join('\n'))) return;
+
+    const removeIds = new Set([cr.principalTxId, cr.interestTxId].filter(Boolean));
+    if (removeIds.size > 0) {
+        db.transactions = (db.transactions || []).filter(t => !removeIds.has(t.id));
+    }
+
+    atList.forEach(item => {
+        const at = (db.autoTransfers || []).find(a => a.id === item.id);
+        if (at) {
+            at.active = (item.prevActive !== false);
+            at.endYM = item.prevEndYM || '';
+        }
+    });
+
+    asset.closed = false;
+    asset.closedDate = '';
+    delete asset.closureRecord;
+    asset5ExpandedBank.saving = true;
+
+    saveDb();
+    if (fromHistoryModal) {
+        const remain = (db.assets || []).some(a => a.group === 'bank' && a.type === '예·적금' && a.closed && a.closureRecord && matchesGlobalUser(a.owner));
+        if (remain) openClosedSavingsHistoryModal();
+        else closeCustomModal();
+    }
 }
