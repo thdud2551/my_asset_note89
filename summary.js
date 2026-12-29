@@ -1,5 +1,5 @@
 // =========================================================
-// [4. 지출 분석] 전용 모듈 (소비기준 할부 월분할 · 고정비 포함 이체 · 카드실적 월간 전용 · 해지 자산 배지)
+// [4. 지출 분석] 전용 모듈 (소비기준 할부 월분할 · 고정비 포함 이체 · 수입·저축 달성 · 소비 페이스 · 고액 TOP5 · 카드실적 월간 전용)
 // =========================================================
 const DONUT_PALETTE = [
     '#FF8787', '#FFD43B', '#74C0FC', '#63E6BE', '#B197FC',
@@ -124,14 +124,22 @@ function getSpendItemsForMonth(year, month, basis) {
 
             if (months > 1) {
                 // 소비 기준에서도 할부는 결제 월부터 N개월간 월 분할 금액으로 집계
-                const [txY, txM] = t.date.split('-').map(Number);
+                const [txY, txM, txD] = t.date.split('-').map(Number);
                 const diff = (year - txY) * 12 + (month - txM);
                 if (diff >= 0 && diff < months) {
                     const idx = diff + 1;
                     const base = Math.floor(totalAmt / months);
                     const rem = totalAmt - (base * months);
                     const monthlyAmt = (idx === 1) ? (base + rem) : base;
+                    const dispDate = (diff === 0) ? t.date : makeClampedDate(txY, txM, diff, txD);
                     items.push({
+                        date: dispDate,
+                        memo: t.memo || '',
+                        user: t.user || '',
+                        txId: t.id,
+                        instIndex: idx,
+                        instMonths: months,
+                        totalAmount: totalAmt,
                         amount: monthlyAmt,
                         catMain: t.catMain || '미분류',
                         catSub: t.catSub || '',
@@ -143,6 +151,13 @@ function getSpendItemsForMonth(year, month, basis) {
             } else {
                 if (t.date < monthStart || t.date > monthEnd) return;
                 items.push({
+                    date: t.date,
+                    memo: t.memo || '',
+                    user: t.user || '',
+                    txId: t.id,
+                    instIndex: 1,
+                    instMonths: 1,
+                    totalAmount: totalAmt,
                     amount: totalAmt,
                     catMain: t.catMain || '미분류',
                     catSub: t.catSub || '',
@@ -159,8 +174,16 @@ function getSpendItemsForMonth(year, month, basis) {
             const mId = resolveToAssetId(t.method);
             if (creditCardIds.has(mId)) return;
             if (t.date < monthStart || t.date > monthEnd) return;
+            const amt = Number(t.amount) || 0;
             items.push({
-                amount: Number(t.amount) || 0,
+                date: t.date,
+                memo: t.memo || '',
+                user: t.user || '',
+                txId: t.id,
+                instIndex: 1,
+                instMonths: 1,
+                totalAmount: amt,
+                amount: amt,
                 catMain: t.catMain || '미분류',
                 catSub: t.catSub || '',
                 methodId: mId,
@@ -174,6 +197,13 @@ function getSpendItemsForMonth(year, month, basis) {
             bill.items.forEach(bi => {
                 const orig = db.transactions.find(t => t.id === bi.txId);
                 items.push({
+                    date: bi.date || bill.payDate,
+                    memo: bi.memo || '',
+                    user: bi.user || '',
+                    txId: bi.txId,
+                    instIndex: Number(bi.installmentIndex) || 1,
+                    instMonths: Number(bi.installmentMonths) || 1,
+                    totalAmount: Number(bi.totalAmount) || Number(bi.billAmount) || 0,
                     amount: Number(bi.billAmount) || 0,
                     catMain: bi.catMain || '미분류',
                     catSub: bi.catSub || '',
@@ -201,6 +231,15 @@ function getEffectiveBudgetForMonth(year, month) {
         return { amount: override.amount, memo: override.memo || '', isCustom: true };
     }
     return { amount: Number(db.config.monthlyBudget) || 0, memo: '', isCustom: false };
+}
+
+function getEffectiveSavingsGoalForMonth(year, month) {
+    const ym = formatYM(year, month);
+    const override = db.monthlySavingsGoals && db.monthlySavingsGoals[ym];
+    if (override && typeof override.amount === 'number') {
+        return { amount: override.amount, memo: override.memo || '', isCustom: true };
+    }
+    return { amount: Number(db.config.savingsGoal) || 0, memo: '', isCustom: false };
 }
 
 function renderTab3() {
@@ -273,8 +312,10 @@ function renderTab3() {
     renderSum3CategoryChart(items, totalSpend);
     syncSum3CatTrendDropdowns(items);
     renderSum3CatTrendChart();
-    renderSum3MethodBars(items, totalSpend);
+    renderSum3SavingsStatus();
     renderSum3CardPerf();
+    renderSum3PaceSummary(budgetAmt);
+    renderSum3Top5(items, totalSpend);
     renderSum3TrendChart();
 }
 
@@ -492,28 +533,377 @@ function renderSum3CatTrendChart() {
     }).join('');
 }
 
-function renderSum3MethodBars(items, totalSpend) {
-    const map = {};
-    items.forEach(it => {
-        const key = it.methodId || it.method;
-        if (!map[key]) map[key] = { id: key, label: getAssetLabel(key), amt: 0 };
-        map[key].amt += it.amount;
+// =========================================================
+// 수입 · 저축 달성 현황 (예·적금 & 투자 납입액 기준 · 월별 목표 수정 지원)
+// =========================================================
+function renderSum3SavingsStatus() {
+    const bodyEl = document.getElementById('sum3SavingsBody');
+    const cardEl = document.getElementById('sum3SavingsCard');
+    const editBtn = document.getElementById('sum3EditSavingsBtn');
+    if (!bodyEl) return;
+
+    const isYear = (sum3Mode === 'year');
+    if (editBtn) editBtn.classList.toggle('hidden', isYear);
+    if (cardEl) cardEl.classList.toggle('lg:col-span-2', isYear);
+
+    const startStr = isYear
+        ? `${sum3Year}-01-01`
+        : `${sum3Year}-${String(sum3Month).padStart(2, '0')}-01`;
+    const endStr = isYear
+        ? `${sum3Year}-12-31`
+        : `${sum3Year}-${String(sum3Month).padStart(2, '0')}-${String(new Date(sum3Year, sum3Month, 0).getDate()).padStart(2, '0')}`;
+
+    let totalIncome = 0;
+    let savingAmt = 0, savingCnt = 0;
+    let investAmt = 0, investCnt = 0;
+
+    (db.transactions || []).forEach(t => {
+        if (!matchesGlobalUser(t.user)) return;
+        if (!t.date || t.date < startStr || t.date > endStr) return;
+        const amt = Number(t.amount) || 0;
+        if (amt <= 0) return;
+        const b = getTypeBehavior(t.type);
+
+        if (b === 'income') {
+            totalIncome += amt;
+        } else if (b === 'transfer' && !t.isPreTransfer) {
+            const toAsset = findAsset(t.targetAsset);
+            if (!toAsset || toAsset.group !== 'bank') return;
+            if (toAsset.type === '예·적금') {
+                savingAmt += amt;
+                savingCnt++;
+            } else if (toAsset.type === '투자') {
+                investAmt += amt;
+                investCnt++;
+            }
+        }
     });
-    const sorted = Object.values(map).sort((a, b) => b.amt - a.amt);
-    const el = document.getElementById('sum3MethodList');
-    if (sorted.length === 0) { el.innerHTML = `<div class="text-xs text-gray-400 py-5 text-center">지출 내역이 없습니다.</div>`; return; }
-    const maxAmt = sorted[0].amt || 1;
-    el.innerHTML = sorted.map(obj => {
-        const pct = totalSpend > 0 ? ((obj.amt / totalSpend) * 100).toFixed(1) : '0.0';
-        const barW = Math.max(4, Math.round((obj.amt / maxAmt) * 100));
-        const labelHtml = (typeof getAssetLabelHtml === 'function') ? getAssetLabelHtml(obj.id) : escHtml(obj.label);
-        return `
-            <div class="space-y-1 text-xs">
-                <div class="flex justify-between items-center">
-                    <span class="font-bold text-gray-700">${labelHtml} <span class="text-[11px] font-normal text-gray-400">(${pct}%)</span></span>
-                    <span class="font-bold text-gray-800">${obj.amt.toLocaleString()}원</span>
+
+    const totalSaved = savingAmt + investAmt;
+    const consumeTotalExpense = getSpendItemsForPeriod(sum3Year, sum3Month, sum3Mode, 'consume')
+        .reduce((s, x) => s + x.amount, 0);
+
+    let goalAmt = 0, goalMemo = '';
+    if (isYear) {
+        for (let m = 1; m <= 12; m++) {
+            goalAmt += getEffectiveSavingsGoalForMonth(sum3Year, m).amount;
+        }
+    } else {
+        const gInfo = getEffectiveSavingsGoalForMonth(sum3Year, sum3Month);
+        goalAmt = gInfo.amount;
+        goalMemo = gInfo.isCustom ? (gInfo.memo || '월별 개별 목표 적용') : '';
+    }
+
+    const pct = goalAmt > 0 ? Math.round((totalSaved / goalAmt) * 100) : 0;
+    const barW = Math.min(100, pct);
+    const achieved = goalAmt > 0 && totalSaved >= goalAmt;
+    const diffGoal = totalSaved - goalAmt;
+
+    const statusTextHtml = goalAmt <= 0
+        ? `<span class="text-gray-400">목표 저축액 미설정</span>`
+        : (achieved
+            ? `<span class="text-emerald-700 font-bold">${diffGoal > 0 ? `목표 달성 (+${diffGoal.toLocaleString()}원)` : '목표 달성 완료'}</span>`
+            : `<span class="text-blue-700 font-bold">목표까지 ${Math.abs(diffGoal).toLocaleString()}원 남음</span>`);
+
+    const savingRateTxt = totalIncome > 0 ? `${((totalSaved / totalIncome) * 100).toFixed(1)}%` : '-';
+    const spendRateTxt = totalIncome > 0 ? `${((consumeTotalExpense / totalIncome) * 100).toFixed(1)}%` : '-';
+
+    bodyEl.innerHTML = `
+        <div class="bg-emerald-50/60 p-3.5 rounded-2xl border border-emerald-100 space-y-2">
+            <div class="flex justify-between items-baseline gap-2">
+                <div class="min-w-0">
+                    <div class="text-[11px] font-bold text-gray-500">${isYear ? `${sum3Year}년 누적 저축·투자 납입액` : '이번 달 저축·투자 납입액'}</div>
+                    <div class="text-xl font-bold text-emerald-700 mt-0.5">${totalSaved.toLocaleString()}원</div>
                 </div>
-                <div class="w-full h-2 bg-gray-100 rounded-full overflow-hidden"><div class="h-full bg-amber-400 rounded-full" style="width:${barW}%"></div></div>
+                <div class="text-right shrink-0">
+                    <span class="inline-block px-2 py-0.5 rounded-full text-xs font-bold ${achieved ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-50 text-blue-700'}">${goalAmt > 0 ? `${pct}%` : '-'}</span>
+                    <div class="text-[11px] text-gray-500 mt-0.5">목표 ${goalAmt.toLocaleString()}원</div>
+                </div>
+            </div>
+            <div class="w-full h-2.5 bg-white rounded-full overflow-hidden border border-emerald-100">
+                <div class="h-full rounded-full transition-all ${achieved ? 'bg-emerald-500' : 'bg-blue-400'}" style="width:${barW}%"></div>
+            </div>
+            <div class="flex justify-between items-center gap-2 text-[11px]">
+                ${statusTextHtml}
+                ${goalMemo ? `<span class="text-emerald-700 truncate max-w-[160px]" title="${escHtml(goalMemo)}">${escHtml(goalMemo)}</span>` : `<span class="text-gray-400">예·적금 + 투자 납입 합계</span>`}
+            </div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="bg-gray-50 p-2.5 rounded-xl border border-gray-100">
+                <div class="text-[10px] text-gray-500">${isYear ? '연간 총 수입' : '이번 달 수입'}</div>
+                <div class="font-bold text-xs sm:text-sm text-blue-600 mt-0.5 truncate">${totalIncome.toLocaleString()}원</div>
+            </div>
+            <div class="bg-gray-50 p-2.5 rounded-xl border border-gray-100">
+                <div class="text-[10px] text-gray-500">수입 대비 저축률</div>
+                <div class="font-bold text-xs sm:text-sm text-emerald-600 mt-0.5">${savingRateTxt}</div>
+            </div>
+            <div class="bg-gray-50 p-2.5 rounded-xl border border-gray-100">
+                <div class="text-[10px] text-gray-500">수입 대비 지출률</div>
+                <div class="font-bold text-xs sm:text-sm text-rose-500 mt-0.5">${spendRateTxt}</div>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 text-xs">
+            <div class="bg-blue-50/40 p-2.5 rounded-xl border border-blue-100 flex justify-between items-center gap-1.5">
+                <div class="min-w-0">
+                    <div class="text-[11px] font-bold text-blue-900">예·적금 납입</div>
+                    <div class="text-[10px] text-gray-400">${savingCnt}건</div>
+                </div>
+                <span class="font-bold text-gray-800 whitespace-nowrap">${savingAmt.toLocaleString()}원</span>
+            </div>
+            <div class="bg-purple-50/50 p-2.5 rounded-xl border border-purple-100 flex justify-between items-center gap-1.5">
+                <div class="min-w-0">
+                    <div class="text-[11px] font-bold text-purple-900">투자 납입</div>
+                    <div class="text-[10px] text-gray-400">${investCnt}건</div>
+                </div>
+                <span class="font-bold text-gray-800 whitespace-nowrap">${investAmt.toLocaleString()}원</span>
+            </div>
+        </div>`;
+}
+
+// =========================================================
+// 소비 페이스 요약 (항상 소비 기준 고정 · 지출 성격 필터 연동)
+// =========================================================
+function renderSum3PaceSummary(budgetAmt) {
+    const bodyEl = document.getElementById('sum3PaceBody');
+    const badgeEl = document.getElementById('sum3PaceBadge');
+    if (!bodyEl) return;
+
+    const isYear = (sum3Mode === 'year');
+    const natureLabelMap = { all: '전체', fixed: '고정비', variable: '변동비' };
+    const natureLabel = natureLabelMap[sum3Nature] || '전체';
+    if (badgeEl) badgeEl.textContent = `소비 기준 · ${natureLabel}`;
+
+    const paceItems = filterItemsByNature(
+        getSpendItemsForPeriod(sum3Year, sum3Month, sum3Mode, 'consume'),
+        sum3Nature
+    );
+
+    let weekdayAmt = 0, weekendAmt = 0;
+    paceItems.forEach(it => {
+        if (!it.date) return;
+        const dow = getDowFromStr(it.date);
+        if (dow === 0 || dow === 6) weekendAmt += it.amount;
+        else weekdayAmt += it.amount;
+    });
+    const wkTotal = weekdayAmt + weekendAmt;
+    const weekdayPct = wkTotal > 0 ? Math.round((weekdayAmt / wkTotal) * 100) : 0;
+    const weekendPct = wkTotal > 0 ? (100 - weekdayPct) : 0;
+
+    const weekdayTileHtml = `
+        <div class="bg-white p-3 rounded-2xl border border-pink-100 flex flex-col justify-between space-y-1.5">
+            <div class="text-[11px] font-bold text-gray-500">평일 vs 주말 비중</div>
+            ${wkTotal > 0 ? `
+                <div class="flex justify-between items-baseline text-xs font-bold">
+                    <span class="text-blue-600">평일 ${weekdayPct}%</span>
+                    <span class="text-rose-500">주말 ${weekendPct}%</span>
+                </div>
+                <div class="w-full h-2 bg-rose-100 rounded-full overflow-hidden flex">
+                    <div class="h-full bg-blue-400 transition-all" style="width:${weekdayPct}%"></div>
+                </div>
+                <div class="flex justify-between text-[10px] text-gray-400">
+                    <span>${formatGraphManWon(weekdayAmt)}</span>
+                    <span>${formatGraphManWon(weekendAmt)}</span>
+                </div>
+            ` : `
+                <div class="text-sm font-bold text-gray-400 py-1">-</div>
+                <div class="text-[10px] text-gray-400">지출 내역 없음</div>
+            `}
+        </div>`;
+
+    const now = new Date();
+    const curY = now.getFullYear(), curM = now.getMonth() + 1, curD = now.getDate();
+    const todayStr = formatYMD(now);
+
+    if (isYear) {
+        const nowYM = formatYM(curY, curM);
+        const firstYM = getSum3FirstRecordYM(nowYM);
+        const monthStats = [];
+        for (let m = 1; m <= 12; m++) {
+            const ymStr = formatYM(sum3Year, m);
+            const amt = filterItemsByNature(getSpendItemsForMonth(sum3Year, m, 'consume'), sum3Nature)
+                .reduce((s, x) => s + x.amount, 0);
+            const isEmpty = (ymStr < firstYM || ymStr > nowYM) && amt === 0;
+            monthStats.push({ m, amt, isEmpty });
+        }
+        const activeMonths = monthStats.filter(x => !x.isEmpty);
+        const yearTotal = monthStats.reduce((s, x) => s + x.amt, 0);
+        const avgMonth = activeMonths.length > 0 ? Math.round(yearTotal / activeMonths.length) : 0;
+        const nonZeroMonths = monthStats.filter(x => x.amt > 0);
+        const maxMonth = nonZeroMonths.length > 0
+            ? nonZeroMonths.reduce((a, b) => (b.amt > a.amt ? b : a))
+            : null;
+        const minMonth = nonZeroMonths.length > 0
+            ? nonZeroMonths.reduce((a, b) => (b.amt < a.amt ? b : a))
+            : null;
+
+        bodyEl.innerHTML = `
+            <div class="bg-white p-3 rounded-2xl border border-pink-100 flex flex-col justify-between space-y-1">
+                <div class="text-[11px] font-bold text-gray-500">월평균 지출</div>
+                <div class="text-base sm:text-lg font-bold text-gray-800">${activeMonths.length > 0 ? `${avgMonth.toLocaleString()}원` : '-'}</div>
+                <div class="text-[10px] text-gray-400">${activeMonths.length > 0 ? `집계 ${activeMonths.length}개월 평균` : '집계 내역 없음'}</div>
+            </div>
+            <div class="bg-white p-3 rounded-2xl border border-pink-100 flex flex-col justify-between space-y-1">
+                <div class="text-[11px] font-bold text-gray-500">최대 지출월</div>
+                <div class="text-base sm:text-lg font-bold text-rose-500">${maxMonth ? `${maxMonth.amt.toLocaleString()}원` : '-'}</div>
+                <div class="text-[10px] text-gray-400">${maxMonth ? `${sum3Year}년 ${maxMonth.m}월` : '지출 내역 없음'}</div>
+            </div>
+            <div class="bg-white p-3 rounded-2xl border border-pink-100 flex flex-col justify-between space-y-1">
+                <div class="text-[11px] font-bold text-gray-500">최소 지출월</div>
+                <div class="text-base sm:text-lg font-bold text-blue-600">${minMonth ? `${minMonth.amt.toLocaleString()}원` : '-'}</div>
+                <div class="text-[10px] text-gray-400">${minMonth ? `${sum3Year}년 ${minMonth.m}월 (지출 발생월)` : '지출 내역 없음'}</div>
+            </div>
+            ${weekdayTileHtml}`;
+        return;
+    }
+
+    // 월간 모드
+    const daysInMonth = new Date(sum3Year, sum3Month, 0).getDate();
+    const isCurrentMonth = (sum3Year === curY && sum3Month === curM);
+    const isFutureMonth = (sum3Year > curY || (sum3Year === curY && sum3Month > curM));
+    const elapsedDays = isCurrentMonth ? curD : (isFutureMonth ? 0 : daysInMonth);
+
+    const elapsedItems = isCurrentMonth
+        ? paceItems.filter(it => it.date && it.date <= todayStr)
+        : (isFutureMonth ? [] : paceItems);
+    const elapsedTotal = elapsedItems.reduce((s, x) => s + x.amount, 0);
+    const monthTotal = paceItems.reduce((s, x) => s + x.amount, 0);
+    const dailyAvg = elapsedDays > 0 ? Math.round(elapsedTotal / elapsedDays) : 0;
+
+    // 무지출 데이 (1일 ~ elapsedDays일 기준)
+    const elapsedDaySet = new Set(elapsedItems.map(it => it.date));
+    let spendDays = 0;
+    const ymPrefix = `${sum3Year}-${String(sum3Month).padStart(2, '0')}-`;
+    for (let d = 1; d <= elapsedDays; d++) {
+        if (elapsedDaySet.has(`${ymPrefix}${String(d).padStart(2, '0')}`)) spendDays++;
+    }
+    const zeroSpendDays = Math.max(0, elapsedDays - spendDays);
+
+    // 2번 타일: 이번 달은 월말 예상 지출, 지난 달은 최대 지출일
+    let tile2Html = '';
+    if (isCurrentMonth) {
+        const projected = elapsedDays > 0 ? Math.round((elapsedTotal / elapsedDays) * daysInMonth) : 0;
+        let projSub = `현재 누적 ${elapsedTotal.toLocaleString()}원`;
+        let projColor = 'text-gray-800';
+        if (sum3Nature === 'all' && budgetAmt > 0) {
+            const diffB = budgetAmt - projected;
+            if (diffB >= 0) {
+                projSub = `<span class="text-blue-600 font-bold">예산 대비 ${diffB.toLocaleString()}원 여유</span>`;
+            } else {
+                projSub = `<span class="text-rose-500 font-bold">예산 +${Math.abs(diffB).toLocaleString()}원 초과 예상</span>`;
+                projColor = 'text-rose-500';
+            }
+        }
+        tile2Html = `
+            <div class="bg-white p-3 rounded-2xl border border-pink-100 flex flex-col justify-between space-y-1">
+                <div class="text-[11px] font-bold text-gray-500">월말 예상 지출</div>
+                <div class="text-base sm:text-lg font-bold ${projColor}">${projected.toLocaleString()}원</div>
+                <div class="text-[10px] text-gray-400 truncate">${projSub}</div>
+            </div>`;
+    } else if (!isFutureMonth) {
+        const daySumMap = {};
+        paceItems.forEach(it => {
+            if (!it.date) return;
+            if (!daySumMap[it.date]) daySumMap[it.date] = { date: it.date, amt: 0, cnt: 0 };
+            daySumMap[it.date].amt += it.amount;
+            daySumMap[it.date].cnt++;
+        });
+        const maxDay = Object.values(daySumMap).sort((a, b) => b.amt - a.amt)[0] || null;
+        const dowNames = ['일', '월', '화', '수', '목', '금', '토'];
+        const maxDaySub = maxDay
+            ? `${Number(maxDay.date.slice(5, 7))}/${Number(maxDay.date.slice(8, 10))} (${dowNames[getDowFromStr(maxDay.date)]}) · ${maxDay.cnt}건`
+            : '지출 내역 없음';
+        tile2Html = `
+            <div class="bg-white p-3 rounded-2xl border border-pink-100 flex flex-col justify-between space-y-1">
+                <div class="text-[11px] font-bold text-gray-500">최대 지출일</div>
+                <div class="text-base sm:text-lg font-bold text-rose-500">${maxDay ? `${maxDay.amt.toLocaleString()}원` : '-'}</div>
+                <div class="text-[10px] text-gray-400 truncate">${maxDaySub}</div>
+            </div>`;
+    } else {
+        tile2Html = `
+            <div class="bg-white p-3 rounded-2xl border border-pink-100 flex flex-col justify-between space-y-1">
+                <div class="text-[11px] font-bold text-gray-500">예정 지출 합계</div>
+                <div class="text-base sm:text-lg font-bold text-gray-700">${monthTotal.toLocaleString()}원</div>
+                <div class="text-[10px] text-gray-400">${paceItems.length}건 등록됨</div>
+            </div>`;
+    }
+
+    bodyEl.innerHTML = `
+        <div class="bg-white p-3 rounded-2xl border border-pink-100 flex flex-col justify-between space-y-1">
+            <div class="text-[11px] font-bold text-gray-500">일평균 지출</div>
+            <div class="text-base sm:text-lg font-bold text-gray-800">${elapsedDays > 0 ? `${dailyAvg.toLocaleString()}원` : '-'}</div>
+            <div class="text-[10px] text-gray-400">${isCurrentMonth ? `오늘까지 ${elapsedDays}일 기준` : (isFutureMonth ? '아직 시작 전' : `${daysInMonth}일 전체 평균`)}</div>
+        </div>
+        ${tile2Html}
+        <div class="bg-white p-3 rounded-2xl border border-pink-100 flex flex-col justify-between space-y-1">
+            <div class="text-[11px] font-bold text-gray-500">무지출 데이</div>
+            <div class="text-base sm:text-lg font-bold text-emerald-600">${elapsedDays > 0 ? `${zeroSpendDays}일` : '-'}</div>
+            <div class="text-[10px] text-gray-400">${elapsedDays > 0 ? `${elapsedDays}일 중 ${Math.round((zeroSpendDays / elapsedDays) * 100)}% (지출 ${spendDays}일)` : '집계 대기 중'}</div>
+        </div>
+        ${weekdayTileHtml}`;
+}
+
+// =========================================================
+// 고액 지출 TOP 5 (상단 기간 · 성격 · 기준 · 사용자 필터 전체 연동)
+// =========================================================
+function renderSum3Top5(items, totalSpend) {
+    const listEl = document.getElementById('sum3Top5List');
+    const subEl = document.getElementById('sum3Top5Subtitle');
+    if (!listEl) return;
+
+    const natureLabelMap = { all: '전체', fixed: '고정비', variable: '변동비' };
+    const natureLabel = natureLabelMap[sum3Nature] || '전체';
+    if (subEl) subEl.textContent = `${sum3Basis === 'consume' ? '소비' : '결제·출금'} · ${natureLabel}`;
+
+    const top5 = [...(items || [])]
+        .filter(it => (Number(it.amount) || 0) > 0)
+        .sort((a, b) => (b.amount - a.amount) || String(b.date || '').localeCompare(String(a.date || '')))
+        .slice(0, 5);
+
+    if (top5.length === 0) {
+        listEl.innerHTML = `<div class="text-xs text-gray-400 py-8 text-center bg-gray-50 rounded-2xl border border-gray-100">표시할 지출 내역이 없습니다.</div>`;
+        return;
+    }
+
+    const showUser = isAllGlobalUsersSelected();
+    const rankCls = [
+        'bg-rose-100 text-rose-700',
+        'bg-amber-100 text-amber-800',
+        'bg-blue-100 text-blue-700',
+        'bg-gray-100 text-gray-600',
+        'bg-gray-100 text-gray-600'
+    ];
+
+    listEl.innerHTML = top5.map((it, idx) => {
+        const shortDate = it.date ? `${it.date.slice(5, 7)}.${it.date.slice(8, 10)}` : '-';
+        const pct = totalSpend > 0 ? ((it.amount / totalSpend) * 100).toFixed(1) : '0.0';
+        const instBadge = (it.instMonths && it.instMonths > 1)
+            ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-pink-100 text-pink-800 font-bold whitespace-nowrap shrink-0">${it.instIndex}/${it.instMonths}회차</span>`
+            : '';
+        const instTotalHint = (it.instMonths && it.instMonths > 1 && it.totalAmount)
+            ? ` · 총 ${it.totalAmount.toLocaleString()}원`
+            : '';
+        const memoTxt = it.memo || it.catMain || '-';
+
+        return `
+            <div class="bg-gray-50 p-2.5 rounded-xl border border-gray-100 flex items-center justify-between gap-2.5 text-xs">
+                <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                    <span class="w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0 ${rankCls[idx]}">${idx + 1}</span>
+                    <div class="min-w-0 flex-1 space-y-0.5">
+                        <div class="flex items-center gap-1.5 min-w-0">
+                            <span class="font-bold text-gray-800 truncate" title="${escHtml(memoTxt)}">${escHtml(memoTxt)}</span>
+                            ${instBadge}
+                        </div>
+                        <div class="text-[10px] text-gray-400 truncate">
+                            ${shortDate}${showUser && it.user ? ` · ${escHtml(it.user)}` : ''} · ${escHtml(it.catMain)}${it.catSub ? '/' + escHtml(it.catSub) : ''}${instTotalHint}
+                        </div>
+                    </div>
+                </div>
+                <div class="text-right shrink-0">
+                    <div class="font-bold text-gray-800 whitespace-nowrap">${it.amount.toLocaleString()}원</div>
+                    <div class="text-[10px] text-gray-400">${pct}%</div>
+                </div>
             </div>`;
     }).join('');
 }
@@ -660,4 +1050,49 @@ function saveMonthlyBudgetOverride(ym) {
 function resetMonthlyBudgetOverride(ym) {
     if (db.monthlyBudgets && db.monthlyBudgets[ym]) delete db.monthlyBudgets[ym];
     closeCustomModal(); saveDb();
+}
+
+function openMonthlySavingsGoalModal() {
+    const ym = formatYM(sum3Year, sum3Month);
+    const cur = getEffectiveSavingsGoalForMonth(sum3Year, sum3Month);
+    const defaultAmt = Number(db.config.savingsGoal) || 0;
+    openCustomModal(`
+        <h3 class="title-font text-lg text-emerald-900">${sum3Year}년 ${sum3Month}월 목표 저축액 수정</h3>
+        <p class="text-xs text-gray-500">상여금 달 등 이 달에만 목표 저축액을 다르게 잡고 싶을 때 사용합니다. (기본 월 목표: ${defaultAmt.toLocaleString()}원)</p>
+        <div class="space-y-3 text-xs pt-1">
+            <div>
+                <label class="block font-bold text-gray-600 mb-1">${sum3Month}월 목표 저축액 (원)</label>
+                <div class="relative">
+                    <input type="text" inputmode="numeric" id="modalMonthSavingsAmt" onfocus="if(this.value==='0') this.value='';" oninput="formatCommaInput(this)" value="${formatNumberToInput(cur.amount, true)}" placeholder="금액 입력" class="w-full p-2.5 pr-8 border border-emerald-300 rounded-xl text-sm font-bold text-right">
+                    <button type="button" onclick="clearNumericInput('modalMonthSavingsAmt')" title="금액 지우기" class="absolute right-2 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 text-xs font-bold">×</button>
+                </div>
+            </div>
+            <div>
+                <label class="block font-bold text-gray-600 mb-1">메모 (선택)</label>
+                <input type="text" id="modalMonthSavingsMemo" lang="ko" autocapitalize="off" autocorrect="off" spellcheck="false" style="ime-mode:active;" value="${escHtml(cur.memo)}" placeholder="예: 상여금 50% 추가 저축" class="w-full p-2.5 border border-gray-300 rounded-xl text-xs">
+            </div>
+        </div>
+        <div class="flex justify-between items-center pt-2">
+            ${cur.isCustom ? `<button type="button" onclick="resetMonthlySavingsGoalOverride('${ym}')" class="text-xs text-gray-500 underline font-bold">기본 목표로 되돌리기</button>` : `<span></span>`}
+            <div class="flex gap-2">
+                <button type="button" onclick="closeCustomModal()" class="px-4 py-2 bg-gray-100 text-gray-700 font-bold rounded-xl text-xs">취소</button>
+                <button type="button" onclick="saveMonthlySavingsGoalOverride('${ym}')" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs shadow-sm">이 달에 적용</button>
+            </div>
+        </div>`);
+}
+
+function saveMonthlySavingsGoalOverride(ym) {
+    if (!db.monthlySavingsGoals) db.monthlySavingsGoals = {};
+    db.monthlySavingsGoals[ym] = {
+        amount: parseCommaNumber(document.getElementById('modalMonthSavingsAmt').value),
+        memo: document.getElementById('modalMonthSavingsMemo').value.trim()
+    };
+    closeCustomModal();
+    saveDb();
+}
+
+function resetMonthlySavingsGoalOverride(ym) {
+    if (db.monthlySavingsGoals && db.monthlySavingsGoals[ym]) delete db.monthlySavingsGoals[ym];
+    closeCustomModal();
+    saveDb();
 }

@@ -65,6 +65,7 @@ function getDefaultDb() {
         ],
         anniversaries: [],
         monthlyBudgets: {},
+        monthlySavingsGoals: {},
         transactions: [],
         cardEvents: [],
         autoTransfers: [],
@@ -300,6 +301,7 @@ function migrateDbData() {
     if (!db.autoTransfers) db.autoTransfers = [];
     if (!db.anniversaries) db.anniversaries = [];
     if (!db.monthlyBudgets) db.monthlyBudgets = {};
+    if (!db.monthlySavingsGoals) db.monthlySavingsGoals = {};
     if (!Array.isArray(db.assetSnapshots)) db.assetSnapshots = [];
     db.assetSnapshots.forEach(s => {
         if (!s) return;
