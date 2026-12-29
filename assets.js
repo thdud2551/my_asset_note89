@@ -1542,15 +1542,12 @@ function renderAsset5SnapshotList() {
                         <th class="py-2.5 px-3 text-right whitespace-nowrap">총 부채</th>
                         <th class="py-2.5 px-3 text-right whitespace-nowrap">순자산</th>
                         <th class="py-2.5 px-3 text-right whitespace-nowrap">${diffHeaderLabel}</th>
-                        <th class="py-2.5 px-3 whitespace-nowrap">구분 · 메모</th>
+                        <th class="py-2.5 px-3 whitespace-nowrap">메모</th>
                         <th class="py-2.5 px-3 text-center whitespace-nowrap">관리</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-gray-100 bg-white">
                     ${displayRows.map(({ snap, view, diffNet }) => {
-                        const modeBadge = snap.isManual
-                            ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 font-bold whitespace-nowrap">수동${snap.ownerScope && snap.ownerScope !== '전체' ? ' · ' + escHtml(snap.ownerScope) : ''}</span>`
-                            : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-bold whitespace-nowrap">계좌상세</span>`;
                         return `
                             <tr onclick="openAssetSnapshotDetailModal('${snap.periodKey}', '${asset5SnapshotFilter}')" class="hover:bg-amber-50/40 cursor-pointer transition">
                                 <td class="py-2.5 px-3 font-bold text-gray-800 whitespace-nowrap">
@@ -1561,9 +1558,8 @@ function renderAsset5SnapshotList() {
                                 <td class="py-2.5 px-3 text-right font-bold text-rose-500 whitespace-nowrap">${view.totalDebts.toLocaleString()}원</td>
                                 <td class="py-2.5 px-3 text-right font-bold whitespace-nowrap ${view.netWorth >= 0 ? 'text-gray-800' : 'text-rose-600'}">${view.netWorth.toLocaleString()}원</td>
                                 <td class="py-2.5 px-3 text-right whitespace-nowrap">${formatDiffHtml(diffNet)}</td>
-                                <td class="py-2.5 px-3 max-w-[180px]">
-                                    <div class="flex items-center gap-1 flex-wrap">${modeBadge}</div>
-                                    ${snap.memo ? `<div class="text-[10px] text-gray-500 truncate mt-0.5" title="${escHtml(snap.memo)}">${escHtml(snap.memo)}</div>` : ''}
+                                <td class="py-2.5 px-3 max-w-[200px]">
+                                    ${snap.memo ? `<div class="text-[11px] text-gray-600 truncate" title="${escHtml(snap.memo)}">${escHtml(snap.memo)}</div>` : `<span class="text-[11px] text-gray-300">-</span>`}
                                 </td>
                                 <td class="py-2.5 px-3 text-center whitespace-nowrap space-x-1" onclick="event.stopPropagation()">
                                     <button type="button" onclick="openAssetSnapshotDetailModal('${snap.periodKey}', '${asset5SnapshotFilter}')" class="px-2 py-0.5 bg-gray-100 hover:bg-gray-200 rounded text-gray-700 font-bold">상세</button>
@@ -1578,17 +1574,11 @@ function renderAsset5SnapshotList() {
     const mobileCardsHtml = `
         <div class="md:hidden space-y-2.5">
             ${displayRows.map(({ snap, view, diffNet }) => {
-                const modeBadge = snap.isManual
-                    ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 font-bold whitespace-nowrap">수동${snap.ownerScope && snap.ownerScope !== '전체' ? ' · ' + escHtml(snap.ownerScope) : ''}</span>`
-                    : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-bold whitespace-nowrap">계좌상세</span>`;
                 return `
                     <div onclick="openAssetSnapshotDetailModal('${snap.periodKey}', '${asset5SnapshotFilter}')" class="bg-gray-50 p-3.5 rounded-2xl border border-gray-200 space-y-2 text-xs cursor-pointer transition">
                         <div class="flex justify-between items-start gap-2">
                             <div class="space-y-0.5 min-w-0">
-                                <div class="flex items-center gap-1.5 flex-wrap">
-                                    <span class="font-bold text-sm text-gray-800">${formatSnapshotPeriodLabel(snap.periodKey)}</span>
-                                    ${modeBadge}
-                                </div>
+                                <div class="font-bold text-sm text-gray-800">${formatSnapshotPeriodLabel(snap.periodKey)}</div>
                                 <div class="text-[10px] text-gray-400">저장일 ${escHtml(snap.savedAt || '-')}</div>
                             </div>
                             <div class="text-right shrink-0">
@@ -2087,10 +2077,7 @@ function openAssetSnapshotDetailModal(periodKey, cadence = 'quarter') {
     openCustomModal(`
         <div class="flex justify-between items-start gap-2 border-b border-amber-100 pb-3">
             <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-1.5 flex-wrap">
-                    <h3 class="title-font text-xl text-amber-900">${formatSnapshotPeriodLabel(rawSnap.periodKey)}</h3>
-                    <span class="text-[10px] px-1.5 py-0.5 rounded ${rawSnap.isManual ? 'bg-purple-50 text-purple-700' : 'bg-blue-50 text-blue-700'} font-bold whitespace-nowrap">${rawSnap.isManual ? '수동 입력' : '계좌 상세 보관'}</span>
-                </div>
+                <h3 class="title-font text-xl text-amber-900">${formatSnapshotPeriodLabel(rawSnap.periodKey)}</h3>
                 <div class="text-[11px] text-gray-500 mt-0.5">저장일 ${escHtml(rawSnap.savedAt || '-')} · ${escHtml(view.ownerScope)} 기준</div>
             </div>
             <button type="button" onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600 shrink-0 whitespace-nowrap">닫기</button>
