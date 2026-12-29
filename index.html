@@ -1207,7 +1207,7 @@
               </div>
               <!-- 예·적금 전용 상세 항목 (만기일 · 상품유형 · 이율 · 만기 입금 기본 통장) -->
               <div id="bankSavingFieldsBox" class="hidden mt-3 pt-3 border-t border-emerald-100 bg-emerald-50/40 p-3 rounded-xl space-y-2">
-                <div class="text-[11px] font-bold text-emerald-900">예·적금 상세 정보 (선택 · 만기일 입력 시 자산 현황에 만기 알림 표시)</div>
+                <div class="text-[11px] font-bold text-emerald-900">예·적금 상세 정보 (선택 · 만기일 입력 시 만기 알림 표시 · 주택청약 등 만기 없는 상품은 비워두기)</div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-2.5 text-xs">
                   <div>
                     <label class="block text-[11px] font-bold text-gray-600 mb-1">상품 유형</label>
@@ -1216,6 +1216,7 @@
                       <option value="예금">예금</option>
                       <option value="정기적금">정기적금</option>
                       <option value="자유적금">자유적금</option>
+                      <option value="주택청약">주택청약</option>
                     </select>
                   </div>
                   <div>
@@ -1223,7 +1224,7 @@
                     <input type="date" id="bankStartDate" class="w-full p-2 border border-gray-300 rounded-xl text-xs bg-white">
                   </div>
                   <div>
-                    <label class="block text-[11px] font-bold text-gray-600 mb-1">만기일</label>
+                    <label class="block text-[11px] font-bold text-gray-600 mb-1">만기일 (선택)</label>
                     <input type="date" id="bankMaturityDate" class="w-full p-2 border border-gray-300 rounded-xl text-xs bg-white">
                   </div>
                   <div>

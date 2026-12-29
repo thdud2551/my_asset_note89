@@ -534,10 +534,13 @@ function renderAsset5BankList(bankItems) {
             }
 
             const typeBadgeText = isSaving && asset.savingType ? asset.savingType : asset.type;
+            const savingBadgeCls = (asset.savingType === '주택청약')
+                ? 'bg-blue-50 text-blue-800 border border-blue-200'
+                : 'bg-emerald-50 text-emerald-800 border border-emerald-200';
             const typeBadge = isMinusSurplus
                 ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[10px]">마이너스통장 (예치)</span>`
                 : (isSaving
-                    ? `<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[10px]">${escHtml(typeBadgeText)}</span>`
+                    ? `<span class="px-1.5 py-0.5 rounded ${savingBadgeCls} font-bold text-[10px]">${escHtml(typeBadgeText)}</span>`
                     : `<span class="px-1.5 py-0.5 rounded bg-white text-blue-700 border border-blue-100 font-bold text-[10px]">${escHtml(asset.type)}</span>`);
 
             const actionBtn = isValuable
@@ -2410,12 +2413,19 @@ function getSavingLinkedAutoTransfers(assetId, onlyActive = true) {
     });
 }
 
-function getSavingTransferCategoryInfo() {
+function getSavingTransferCategoryInfo(savingType = '') {
     const typeName = getTypeNameByBehavior('transfer');
     const tree = db.categories[typeName] || {};
     const catMain = tree['저축·투자'] ? '저축·투자' : (Object.keys(tree)[0] || '저축·투자');
     const subs = tree[catMain] || [];
-    const catSub = subs.includes('예·적금') ? '예·적금' : (subs[0] || '');
+    let catSub = '';
+    if (savingType === '주택청약' && subs.includes('청약')) {
+        catSub = '청약';
+    } else if (subs.includes('예·적금')) {
+        catSub = '예·적금';
+    } else {
+        catSub = subs[0] || '';
+    }
     return { typeName, catMain, catSub };
 }
 
@@ -2539,6 +2549,7 @@ function openAddSavingModal() {
                         <option value="정기적금">정기적금</option>
                         <option value="예금">예금 (목돈 거치)</option>
                         <option value="자유적금">자유적금</option>
+                        <option value="주택청약">주택청약</option>
                     </select>
                 </div>
                 <div>
@@ -2549,17 +2560,22 @@ function openAddSavingModal() {
 
             <div>
                 <label class="block font-bold text-gray-600 mb-1">상품명 (자산 이름)</label>
-                <input type="text" id="addSavName" placeholder="예: 국민 특판 정기적금, 1년 정기예금" class="w-full p-2.5 border border-gray-300 rounded-xl font-bold">
+                <input type="text" id="addSavName" placeholder="예: 국민 특판 정기적금, 1년 정기예금, 주택청약저축" class="w-full p-2.5 border border-gray-300 rounded-xl font-bold">
             </div>
 
-            <div class="grid grid-cols-2 gap-2">
-                <div>
-                    <label class="block font-bold text-gray-600 mb-1">가입일</label>
-                    <input type="date" id="addSavStartDate" value="${todayStr}" class="w-full p-2 border border-gray-300 rounded-xl bg-white font-bold">
+            <div class="space-y-1">
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="block font-bold text-gray-600 mb-1">가입일</label>
+                        <input type="date" id="addSavStartDate" value="${todayStr}" onchange="syncAddSavingAutoStartYM()" class="w-full p-2 border border-gray-300 rounded-xl bg-white font-bold">
+                    </div>
+                    <div>
+                        <label id="addSavMaturityLabel" class="block font-bold text-gray-600 mb-1">만기일 (선택)</label>
+                        <input type="date" id="addSavMaturityDate" onchange="syncAddSavingAutoEndYM()" class="w-full p-2 border border-gray-300 rounded-xl bg-white font-bold">
+                    </div>
                 </div>
-                <div>
-                    <label class="block font-bold text-gray-600 mb-1">만기일 (선택)</label>
-                    <input type="date" id="addSavMaturityDate" onchange="syncAddSavingAutoEndYM()" class="w-full p-2 border border-gray-300 rounded-xl bg-white font-bold">
+                <div id="addSavMaturityHint" class="hidden text-[11px] text-blue-700 bg-blue-50/70 border border-blue-100 rounded-lg px-2.5 py-1.5">
+                    주택청약은 만기가 없으므로 만기일을 비워두시면 만기 알림에서 자동 제외되며, 납입·정기지출 소분류가 <b>[청약]</b>으로 자동 매칭됩니다.
                 </div>
             </div>
 
@@ -2592,21 +2608,24 @@ function openAddSavingModal() {
 
             <!-- 만기 입금 기본 통장 -->
             <div>
-                <label class="block font-bold text-gray-600 mb-1">만기 입금 기본 통장 (선택)</label>
+                <label class="block font-bold text-gray-600 mb-1">만기·해지 입금 기본 통장 (선택)</label>
                 <select id="addSavPayoutAcc" class="w-full p-2 border border-gray-300 rounded-xl bg-white">${payoutOpts}</select>
             </div>
 
-            <!-- 정기적금 전용: [정기 지출] 자동 등록 연동 -->
+            <!-- 정기적금·주택청약 전용: [정기 지출] 자동 등록 연동 -->
             <div id="addSavAutoWrap" class="bg-purple-50/50 p-3 rounded-2xl border border-purple-200 space-y-2.5">
                 <label class="flex items-center space-x-2 cursor-pointer">
                     <input type="checkbox" id="addSavLinkAuto" checked onchange="document.getElementById('addSavAutoFields').classList.toggle('hidden', !this.checked)" class="rounded accent-purple-600">
-                    <span class="font-bold text-purple-900">[정기 지출]에 매월 정기 납입 항목 함께 등록</span>
+                    <span id="addSavAutoTitle" class="font-bold text-purple-900">[정기 지출]에 매월 정기 납입 항목 함께 등록</span>
                 </label>
                 <div id="addSavAutoFields" class="pt-2 border-t border-purple-200 space-y-2.5">
                     <div class="grid grid-cols-2 gap-2">
                         <div>
                             <label class="block text-[11px] font-bold text-gray-600 mb-1">월 납입액 (원)</label>
-                            <input type="text" inputmode="numeric" id="addSavMonthlyAmt" oninput="formatCommaInput(this)" placeholder="예: 300,000" class="w-full p-2 bg-white border border-purple-200 rounded-xl font-bold text-right">
+                            <div class="relative">
+                                <input type="text" inputmode="numeric" id="addSavMonthlyAmt" oninput="formatCommaInput(this); this.dataset.manual = this.value ? '1' : '';" placeholder="예: 300,000" class="w-full p-2 pr-7 bg-white border border-purple-200 rounded-xl font-bold text-right">
+                                <button type="button" onclick="clearAddSavingMonthlyAmt()" class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 flex items-center justify-center rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 text-xs font-bold">×</button>
+                            </div>
                         </div>
                         <div>
                             <label class="block text-[11px] font-bold text-gray-600 mb-1">매월 납입일</label>
@@ -2644,6 +2663,15 @@ function openAddSavingModal() {
     onAddSavingFormStateChange();
 }
 
+function clearAddSavingMonthlyAmt() {
+    const el = document.getElementById('addSavMonthlyAmt');
+    if (el) {
+        el.value = '';
+        el.dataset.manual = '';
+        el.focus();
+    }
+}
+
 function syncAddSavingPayoutDefault() {
     const fromVal = document.getElementById('addSavFromAcc')?.value || '';
     const payoutSel = document.getElementById('addSavPayoutAcc');
@@ -2663,15 +2691,20 @@ function syncAddSavingAutoStartYM() {
     const startDate = document.getElementById('addSavStartDate')?.value || formatYMD(new Date());
     const initAmt = parseCommaNumber(document.getElementById('addSavInitialAmt')?.value);
     const startEl = document.getElementById('addSavAutoStartYM');
+    const mAmtEl = document.getElementById('addSavMonthlyAmt');
     if (!startEl) return;
     const [sy, sm] = startDate.slice(0, 7).split('-').map(Number);
     if (mode === 'new' && initAmt > 0) {
         const next = addMonthToYM(sy, sm, 1);
         startEl.value = formatYM(next.y, next.m);
-        const mAmtEl = document.getElementById('addSavMonthlyAmt');
-        if (mAmtEl && !mAmtEl.value) mAmtEl.value = formatNumberToInput(initAmt);
+        if (mAmtEl && mAmtEl.dataset.manual !== '1') {
+            mAmtEl.value = formatNumberToInput(initAmt);
+        }
     } else {
         startEl.value = formatYM(sy, sm);
+        if (mode === 'new' && mAmtEl && mAmtEl.dataset.manual !== '1') {
+            mAmtEl.value = '';
+        }
     }
 }
 
@@ -2679,10 +2712,23 @@ function onAddSavingFormStateChange() {
     const mode = document.querySelector('input[name="addSavRegMode"]:checked')?.value || 'new';
     const sType = document.getElementById('addSavType')?.value || '정기적금';
     const isNew = (mode === 'new');
+    const isChungyak = (sType === '주택청약');
+    const supportsAuto = (sType === '정기적금' || isChungyak);
 
     document.getElementById('addSavNewBox')?.classList.toggle('hidden', !isNew);
     document.getElementById('addSavExistingBox')?.classList.toggle('hidden', isNew);
-    document.getElementById('addSavAutoWrap')?.classList.toggle('hidden', sType !== '정기적금');
+    document.getElementById('addSavAutoWrap')?.classList.toggle('hidden', !supportsAuto);
+    document.getElementById('addSavMaturityHint')?.classList.toggle('hidden', !isChungyak);
+
+    const matLabelEl = document.getElementById('addSavMaturityLabel');
+    if (matLabelEl) matLabelEl.textContent = isChungyak ? '만기일 (선택 · 청약 미입력)' : '만기일 (선택)';
+
+    const autoTitleEl = document.getElementById('addSavAutoTitle');
+    if (autoTitleEl) {
+        autoTitleEl.textContent = isChungyak
+            ? '[정기 지출]에 매월 정기 납입 항목 함께 등록 (소분류: 청약)'
+            : '[정기 지출]에 매월 정기 납입 항목 함께 등록';
+    }
 
     const titleEl = document.getElementById('addSavNewTitle');
     const labelEl = document.getElementById('addSavInitialAmtLabel');
@@ -2724,7 +2770,7 @@ function confirmAddSaving() {
         }
     }
 
-    const wantAuto = (savingType === '정기적금') && !!document.getElementById('addSavLinkAuto')?.checked;
+    const wantAuto = (savingType === '정기적금' || savingType === '주택청약') && !!document.getElementById('addSavLinkAuto')?.checked;
     const autoMonthlyAmt = parseCommaNumber(document.getElementById('addSavMonthlyAmt')?.value);
     const autoFromAcc = document.getElementById('addSavAutoFromAcc')?.value || fromAcc;
     const autoDay = Number(document.getElementById('addSavAutoDay')?.value) || 1;
@@ -2733,8 +2779,8 @@ function confirmAddSaving() {
     const autoIncludeExp = !!document.getElementById('addSavAutoIncludeExp')?.checked;
 
     if (wantAuto) {
-        if (autoMonthlyAmt <= 0) return alert('정기적금 월 납입액을 1원 이상 입력해 주세요.');
-        if (!autoFromAcc) return alert('정기적금 출금 계좌를 선택해 주세요.');
+        if (autoMonthlyAmt <= 0) return alert(`${savingType} 월 납입액을 1원 이상 입력해 주세요.`);
+        if (!autoFromAcc) return alert(`${savingType} 출금 계좌를 선택해 주세요.`);
     }
 
     const newId = 'B_' + Date.now();
@@ -2755,7 +2801,7 @@ function confirmAddSaving() {
     };
     db.assets.push(newAsset);
 
-    const catInfo = getSavingTransferCategoryInfo();
+    const catInfo = getSavingTransferCategoryInfo(savingType);
     if (mode === 'new' && initTransferAmt > 0) {
         db.transactions.push({
             id: 'TX_SAV_NEW_' + Date.now(),
@@ -2792,7 +2838,7 @@ function confirmAddSaving() {
             dayOfMonth: autoDay,
             amountType: 'fixed',
             amount: autoMonthlyAmt,
-            note: maturityDate ? `만기일 ${maturityDate}` : '',
+            note: maturityDate ? `만기일 ${maturityDate}` : (savingType === '주택청약' ? '주택청약 정기 납입' : ''),
             startYM: autoStartYM,
             endYM: autoEndYM,
             shiftBusinessDay: true,
@@ -2980,11 +3026,12 @@ function openSavingManageModal(assetId, tab = '') {
                     <div class="grid grid-cols-2 gap-2">
                         <div>
                             <label class="block text-[11px] font-bold text-gray-600 mb-1">상품 유형</label>
-                            <select id="savInfoType" class="w-full p-2 border border-gray-300 rounded-xl bg-white font-bold">
+                            <select id="savInfoType" onchange="onSavInfoTypeChange()" class="w-full p-2 border border-gray-300 rounded-xl bg-white font-bold">
                                 <option value="" ${!asset.savingType ? 'selected' : ''}>(선택 안 함)</option>
                                 <option value="예금" ${asset.savingType === '예금' ? 'selected' : ''}>예금</option>
                                 <option value="정기적금" ${asset.savingType === '정기적금' ? 'selected' : ''}>정기적금</option>
                                 <option value="자유적금" ${asset.savingType === '자유적금' ? 'selected' : ''}>자유적금</option>
+                                <option value="주택청약" ${asset.savingType === '주택청약' ? 'selected' : ''}>주택청약</option>
                             </select>
                         </div>
                         <div>
@@ -2992,14 +3039,19 @@ function openSavingManageModal(assetId, tab = '') {
                             <input type="text" inputmode="decimal" id="savInfoRate" value="${escHtml(asset.interestRate || '')}" placeholder="예: 3.5" class="w-full p-2 border border-gray-300 rounded-xl text-right">
                         </div>
                     </div>
-                    <div class="grid grid-cols-2 gap-2">
-                        <div>
-                            <label class="block text-[11px] font-bold text-gray-600 mb-1">가입일</label>
-                            <input type="date" id="savInfoStart" value="${escHtml(asset.startDate || '')}" class="w-full p-2 border border-gray-300 rounded-xl bg-white">
+                    <div class="space-y-1">
+                        <div class="grid grid-cols-2 gap-2">
+                            <div>
+                                <label class="block text-[11px] font-bold text-gray-600 mb-1">가입일</label>
+                                <input type="date" id="savInfoStart" value="${escHtml(asset.startDate || '')}" class="w-full p-2 border border-gray-300 rounded-xl bg-white">
+                            </div>
+                            <div>
+                                <label id="savInfoMaturityLabel" class="block text-[11px] font-bold text-gray-600 mb-1">${asset.savingType === '주택청약' ? '만기일 (선택 · 청약 미입력)' : '만기일 (선택)'}</label>
+                                <input type="date" id="savInfoMaturity" value="${escHtml(asset.maturityDate || '')}" class="w-full p-2 border border-gray-300 rounded-xl bg-white">
+                            </div>
                         </div>
-                        <div>
-                            <label class="block text-[11px] font-bold text-gray-600 mb-1">만기일</label>
-                            <input type="date" id="savInfoMaturity" value="${escHtml(asset.maturityDate || '')}" class="w-full p-2 border border-gray-300 rounded-xl bg-white">
+                        <div id="savInfoMaturityHint" class="${asset.savingType === '주택청약' ? '' : 'hidden'} text-[11px] text-blue-700 bg-blue-50/70 border border-blue-100 rounded-lg px-2.5 py-1.5">
+                            주택청약은 만기일을 비워두면 만기 알림에서 자동 제외되며, 추가 납입·인출 시 소분류 <b>[청약]</b>이 자동 적용됩니다.
                         </div>
                     </div>
                     <div>
@@ -3034,7 +3086,7 @@ function openSavingManageModal(assetId, tab = '') {
             <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-1.5 flex-wrap">
                     ${getOwnerBadgeHtml(asset.owner)}
-                    <span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[10px]">${escHtml(asset.savingType || '예·적금')}</span>
+                    <span class="px-1.5 py-0.5 rounded ${asset.savingType === '주택청약' ? 'bg-blue-50 text-blue-800 border-blue-200' : 'bg-emerald-50 text-emerald-800 border-emerald-200'} border font-bold text-[10px]">${escHtml(asset.savingType || '예·적금')}</span>
                     <h3 class="title-font text-xl text-emerald-900 truncate">${escHtml(asset.name)}</h3>
                     ${matInfo && matInfo.isUrgent ? `<span class="px-1.5 py-0.5 rounded font-bold text-[10px] ${matInfo.cls}">${escHtml(matInfo.text)}</span>` : ''}
                 </div>
@@ -3051,6 +3103,14 @@ function openSavingManageModal(assetId, tab = '') {
     if (activeTab === 'close') updateSavingClosePreview(currentVal);
 }
 
+function onSavInfoTypeChange() {
+    const isChungyak = (document.getElementById('savInfoType')?.value === '주택청약');
+    const lbl = document.getElementById('savInfoMaturityLabel');
+    const hint = document.getElementById('savInfoMaturityHint');
+    if (lbl) lbl.textContent = isChungyak ? '만기일 (선택 · 청약 미입력)' : '만기일 (선택)';
+    if (hint) hint.classList.toggle('hidden', !isChungyak);
+}
+
 function confirmSavingDeposit(assetId) {
     const asset = findAsset(assetId);
     if (!asset) return;
@@ -3063,7 +3123,7 @@ function confirmSavingDeposit(assetId) {
     if (!fromAcc) return alert('출금 통장을 선택해 주세요.');
     if (amount <= 0) return alert('납입 금액을 1원 이상 입력해 주세요.');
 
-    const catInfo = getSavingTransferCategoryInfo();
+    const catInfo = getSavingTransferCategoryInfo(asset.savingType);
     db.transactions.push({
         id: 'TX_SAV_DEP_' + Date.now(),
         date,
@@ -3114,7 +3174,7 @@ function confirmSavingPartialWithdraw(assetId, currentVal) {
     if (principal <= 0) return alert('인출 원금을 1원 이상 입력해 주세요.');
     if (principal > currentVal) return alert(`인출 원금은 현재 잔액(${currentVal.toLocaleString()}원)을 초과할 수 없습니다.`);
 
-    const trCat = getSavingTransferCategoryInfo();
+    const trCat = getSavingTransferCategoryInfo(asset.savingType);
     const user = asset.owner || db.config.defaultUser || db.users[0];
     db.transactions.push({
         id: 'TX_SAV_WD_' + Date.now(),
@@ -3194,7 +3254,7 @@ function confirmSavingClose(assetId, currentVal) {
     let interestTxId = '';
 
     if (principal > 0) {
-        const trCat = getSavingTransferCategoryInfo();
+        const trCat = getSavingTransferCategoryInfo(asset.savingType);
         principalTxId = 'TX_SAV_CL_P_' + nowTs;
         db.transactions.push({
             id: principalTxId,
