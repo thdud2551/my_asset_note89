@@ -1446,18 +1446,38 @@ function getVisibleSnapshotsForCurrentUser(cadence = 'quarter') {
         visibleRows.push({ snap, view: getEffectiveSnapshotView(snap) });
     });
 
-    // 선택된 주기 내에서 직전 결산 대비 순자산 증감 계산
+    // 선택된 주기 내에서 직전 결산 대비 순자산 증감액 및 증감률(절댓값 기준) 계산
     visibleRows.forEach((row, idx) => {
         if (idx === 0) {
+            row.prevNet = null;
             row.diffNet = null;
+            row.diffPct = null;
             row.prevKey = '';
         } else {
-            row.diffNet = row.view.netWorth - visibleRows[idx - 1].view.netWorth;
+            const prevNet = visibleRows[idx - 1].view.netWorth;
+            row.prevNet = prevNet;
+            row.diffNet = row.view.netWorth - prevNet;
+            row.diffPct = calcSnapshotDiffPct(row.diffNet, prevNet);
             row.prevKey = visibleRows[idx - 1].snap.periodKey;
         }
     });
 
     return { allSorted, visibleRows, hiddenManualAllCount };
+}
+
+// 순자산 증감률 계산 (방식 1: 증감액 / |직전 순자산| * 100, 직전 0원일 때 null)
+function calcSnapshotDiffPct(diffNet, prevNet) {
+    if (diffNet === null || prevNet === null || prevNet === undefined) return null;
+    const denom = Math.abs(Number(prevNet) || 0);
+    if (denom === 0) return null;
+    return (diffNet / denom) * 100;
+}
+
+function formatSnapshotDiffPctText(diffPct) {
+    if (diffPct === null || diffPct === undefined || !isFinite(diffPct)) return '';
+    const rounded = Math.round(diffPct * 10) / 10;
+    if (rounded === 0) return '0.0%';
+    return `${rounded > 0 ? '+' : ''}${rounded.toFixed(1)}%`;
 }
 
 function renderAsset5HalfYearBanner() {
@@ -1521,11 +1541,25 @@ function renderAsset5SnapshotList() {
     // 최신 결산이 위로 오도록 역순 표시 (증감은 시간순 직전 기록 기준)
     const displayRows = [...visibleRows].reverse();
 
-    const formatDiffHtml = (diffNet) => {
+    const formatDiffTableHtml = (diffNet, diffPct) => {
         if (diffNet === null) return `<span class="text-gray-400">최초 기록</span>`;
-        if (diffNet > 0) return `<span class="text-blue-600 font-bold">+${diffNet.toLocaleString()}원</span>`;
-        if (diffNet < 0) return `<span class="text-rose-500 font-bold">${diffNet.toLocaleString()}원</span>`;
-        return `<span class="text-gray-500">변동 없음</span>`;
+        if (diffNet === 0) return `<span class="text-gray-500">변동 없음</span>`;
+        const pctTxt = formatSnapshotDiffPctText(diffPct);
+        if (diffNet > 0) {
+            return `<div class="text-blue-600 font-bold leading-tight">+${diffNet.toLocaleString()}원</div>` +
+                (pctTxt ? `<div class="text-[10px] text-blue-500 font-bold leading-tight mt-0.5">(${pctTxt})</div>` : '');
+        }
+        return `<div class="text-rose-500 font-bold leading-tight">${diffNet.toLocaleString()}원</div>` +
+            (pctTxt ? `<div class="text-[10px] text-rose-400 font-bold leading-tight mt-0.5">(${pctTxt})</div>` : '');
+    };
+
+    const formatDiffInlineHtml = (diffNet, diffPct) => {
+        if (diffNet === null) return `<span class="text-gray-400">최초 기록</span>`;
+        if (diffNet === 0) return `<span class="text-gray-500">변동 없음</span>`;
+        const pctTxt = formatSnapshotDiffPctText(diffPct);
+        const pctSuffix = pctTxt ? ` (${pctTxt})` : '';
+        if (diffNet > 0) return `<span class="text-blue-600 font-bold">+${diffNet.toLocaleString()}원${pctSuffix}</span>`;
+        return `<span class="text-rose-500 font-bold">${diffNet.toLocaleString()}원${pctSuffix}</span>`;
     };
 
     const noticeHtml = hiddenManualAllCount > 0
@@ -1534,41 +1568,41 @@ function renderAsset5SnapshotList() {
 
     const pcTableHtml = `
         <div class="hidden md:block rounded-2xl border border-gray-200 overflow-x-auto">
-            <table class="w-full min-w-[880px] table-fixed text-left border-collapse text-xs">
+            <table class="w-full min-w-[900px] table-fixed text-left border-collapse text-xs">
                 <colgroup>
-                    <col class="w-[17.5%]">
-                    <col class="w-[12.5%]">
-                    <col class="w-[12.5%]">
-                    <col class="w-[12.5%]">
-                    <col class="w-[14.5%]">
-                    <col class="w-[19%]">
-                    <col class="w-[11.5%]">
+                    <col class="w-[15.5%]">
+                    <col class="w-[12%]">
+                    <col class="w-[12%]">
+                    <col class="w-[12%]">
+                    <col class="w-[13%]">
+                    <col class="w-[26%]">
+                    <col class="w-[9.5%]">
                 </colgroup>
                 <thead class="bg-gray-50 text-gray-500 border-b border-gray-200">
                     <tr>
                         <th class="py-2.5 px-3 whitespace-nowrap">결산 시점</th>
-                        <th class="py-2.5 px-3 text-right whitespace-nowrap">총 자산</th>
-                        <th class="py-2.5 px-3 text-right whitespace-nowrap">총 부채</th>
-                        <th class="py-2.5 px-3 text-right whitespace-nowrap">순자산</th>
-                        <th class="py-2.5 pl-2 pr-6 text-right whitespace-nowrap">${diffHeaderLabel}</th>
-                        <th class="py-2.5 pl-6 pr-3 border-l border-gray-100 whitespace-nowrap">메모</th>
+                        <th class="py-2.5 px-2.5 text-right whitespace-nowrap">총 자산</th>
+                        <th class="py-2.5 px-2.5 text-right whitespace-nowrap">총 부채</th>
+                        <th class="py-2.5 px-2.5 text-right whitespace-nowrap">순자산</th>
+                        <th class="py-2.5 pl-2 pr-4 text-right whitespace-nowrap">${diffHeaderLabel}</th>
+                        <th class="py-2.5 pl-4 pr-3 border-l border-gray-100 whitespace-nowrap">메모</th>
                         <th class="py-2.5 px-2 text-center whitespace-nowrap">관리</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-gray-100 bg-white">
-                    ${displayRows.map(({ snap, view, diffNet }) => {
+                    ${displayRows.map(({ snap, view, diffNet, diffPct }) => {
                         return `
                             <tr onclick="openAssetSnapshotDetailModal('${snap.periodKey}', '${asset5SnapshotFilter}')" class="hover:bg-amber-50/40 cursor-pointer transition">
                                 <td class="py-2.5 px-3 font-bold text-gray-800 whitespace-nowrap">
                                     <div>${formatSnapshotPeriodLabel(snap.periodKey)}</div>
                                     <div class="text-[10px] text-gray-400 font-normal">저장일 ${escHtml(snap.savedAt || '-')}</div>
                                 </td>
-                                <td class="py-2.5 px-3 text-right font-bold text-blue-600 whitespace-nowrap">${view.totalAssets.toLocaleString()}원</td>
-                                <td class="py-2.5 px-3 text-right font-bold text-rose-500 whitespace-nowrap">${view.totalDebts.toLocaleString()}원</td>
-                                <td class="py-2.5 px-3 text-right font-bold whitespace-nowrap ${view.netWorth >= 0 ? 'text-gray-800' : 'text-rose-600'}">${view.netWorth.toLocaleString()}원</td>
-                                <td class="py-2.5 pl-2 pr-6 text-right whitespace-nowrap">${formatDiffHtml(diffNet)}</td>
-                                <td class="py-2.5 pl-6 pr-3 border-l border-gray-100">
-                                    ${snap.memo ? `<div class="text-[11px] text-gray-600 truncate" title="${escHtml(snap.memo)}">${escHtml(snap.memo)}</div>` : `<span class="text-[11px] text-gray-300">-</span>`}
+                                <td class="py-2.5 px-2.5 text-right font-bold text-blue-600 whitespace-nowrap">${view.totalAssets.toLocaleString()}원</td>
+                                <td class="py-2.5 px-2.5 text-right font-bold text-rose-500 whitespace-nowrap">${view.totalDebts.toLocaleString()}원</td>
+                                <td class="py-2.5 px-2.5 text-right font-bold whitespace-nowrap ${view.netWorth >= 0 ? 'text-gray-800' : 'text-rose-600'}">${view.netWorth.toLocaleString()}원</td>
+                                <td class="py-2.5 pl-2 pr-4 text-right whitespace-nowrap">${formatDiffTableHtml(diffNet, diffPct)}</td>
+                                <td class="py-2.5 pl-4 pr-3 border-l border-gray-100 align-middle">
+                                    ${snap.memo ? `<div class="text-[11px] text-gray-600 line-clamp-2 break-words leading-snug" title="${escHtml(snap.memo)}">${escHtml(snap.memo)}</div>` : `<span class="text-[11px] text-gray-300">-</span>`}
                                 </td>
                                 <td class="py-2.5 px-2 text-center whitespace-nowrap space-x-1" onclick="event.stopPropagation()">
                                     <button type="button" onclick="openAssetSnapshotDetailModal('${snap.periodKey}', '${asset5SnapshotFilter}')" class="px-2 py-0.5 bg-gray-100 hover:bg-gray-200 rounded text-gray-700 font-bold">상세</button>
@@ -1582,7 +1616,7 @@ function renderAsset5SnapshotList() {
 
     const mobileCardsHtml = `
         <div class="md:hidden space-y-2.5">
-            ${displayRows.map(({ snap, view, diffNet }) => {
+            ${displayRows.map(({ snap, view, diffNet, diffPct }) => {
                 return `
                     <div onclick="openAssetSnapshotDetailModal('${snap.periodKey}', '${asset5SnapshotFilter}')" class="bg-gray-50 p-3.5 rounded-2xl border border-gray-200 space-y-2 text-xs cursor-pointer transition">
                         <div class="flex justify-between items-start gap-2">
@@ -1592,14 +1626,14 @@ function renderAsset5SnapshotList() {
                             </div>
                             <div class="text-right shrink-0">
                                 <div class="font-bold text-sm ${view.netWorth >= 0 ? 'text-gray-800' : 'text-rose-600'}">${view.netWorth.toLocaleString()}원</div>
-                                <div class="text-[10px] mt-0.5">${diffHeaderLabel} ${formatDiffHtml(diffNet)}</div>
+                                <div class="text-[10px] mt-0.5">${diffHeaderLabel} ${formatDiffInlineHtml(diffNet, diffPct)}</div>
                             </div>
                         </div>
                         <div class="grid grid-cols-2 gap-2 text-[11px] bg-white p-2 rounded-xl border border-gray-100">
                             <div class="flex justify-between"><span class="text-gray-500">총 자산</span><span class="font-bold text-blue-600">${view.totalAssets.toLocaleString()}원</span></div>
                             <div class="flex justify-between"><span class="text-gray-500">총 부채</span><span class="font-bold text-rose-500">${view.totalDebts.toLocaleString()}원</span></div>
                         </div>
-                        ${snap.memo ? `<div class="text-[11px] text-gray-600 truncate">메모: ${escHtml(snap.memo)}</div>` : ''}
+                        ${snap.memo ? `<div class="text-[11px] text-gray-600 line-clamp-2 break-words leading-snug">메모: ${escHtml(snap.memo)}</div>` : ''}
                         <div class="flex justify-end gap-1.5 pt-1 border-t border-gray-200" onclick="event.stopPropagation()">
                             <button type="button" onclick="openAssetSnapshotDetailModal('${snap.periodKey}', '${asset5SnapshotFilter}')" class="px-2.5 py-1 bg-white border border-gray-200 hover:bg-gray-100 rounded-lg font-bold text-[11px] text-gray-700">상세 보기</button>
                             <button type="button" onclick="deleteAssetSnapshot('${snap.periodKey}')" class="px-2.5 py-1 bg-red-50 hover:bg-red-100 rounded-lg font-bold text-[11px] text-red-600">삭제</button>
@@ -1984,16 +2018,19 @@ function openAssetSnapshotDetailModal(periodKey, cadence = 'quarter') {
 
     const view = row ? row.view : getEffectiveSnapshotView(rawSnap);
     const diffNet = row ? row.diffNet : null;
+    const diffPct = row ? row.diffPct : null;
     const prevKey = row ? row.prevKey : '';
     const prevShort = prevKey ? formatSnapshotShortLabel(prevKey, cadence) : '';
+    const pctTxt = formatSnapshotDiffPctText(diffPct);
+    const pctSuffix = pctTxt ? ` (${pctTxt})` : '';
 
     const diffLabelTxt = cadence === 'year' ? '전년 말 대비' : (cadence === 'half' ? '전반기 대비' : '전분기 대비');
     const diffLine = diffNet === null
         ? '최초 결산 기록'
         : (diffNet > 0
-            ? `<span class="text-blue-600 font-bold">${prevShort} 대비 +${diffNet.toLocaleString()}원 증가</span>`
+            ? `<span class="text-blue-600 font-bold">${prevShort} 대비 +${diffNet.toLocaleString()}원${pctSuffix} 증가</span>`
             : (diffNet < 0
-                ? `<span class="text-rose-500 font-bold">${prevShort} 대비 ${diffNet.toLocaleString()}원 감소</span>`
+                ? `<span class="text-rose-500 font-bold">${prevShort} 대비 ${diffNet.toLocaleString()}원${pctSuffix} 감소</span>`
                 : `<span class="text-gray-500">${prevShort} 대비 변동 없음</span>`));
 
     const sumPos = Object.values(view.groupTotals).reduce((s, v) => s + v, 0);
@@ -2160,6 +2197,7 @@ function exportAssetSnapshotsExcel() {
         const q = Number(snap.quarter) || getQuarterFromPeriodKey(snap.periodKey);
         const periodLabel = formatSnapshotPeriodLabel(snap.periodKey);
         const diffNet = (prevNet === null) ? '' : (view.netWorth - prevNet);
+        const diffRatio = (prevNet === null || prevNet === 0) ? '' : (diffNet / Math.abs(prevNet));
         prevNet = view.netWorth;
 
         summaryRows.push({
@@ -2173,6 +2211,7 @@ function exportAssetSnapshotsExcel() {
             '총부채': view.totalDebts,
             '순자산': view.netWorth,
             '직전결산대비(순자산)': diffNet,
+            '직전결산대비(%)': diffRatio,
             '입출금·현금': view.groupTotals.cash || 0,
             '선불·상품권': view.groupTotals.voucher || 0,
             '예·적금': view.groupTotals.saving || 0,
@@ -2234,11 +2273,17 @@ function exportAssetSnapshotsExcel() {
 
     const wb = XLSX.utils.book_new();
     const ws1 = XLSX.utils.json_to_sheet(summaryRows);
+    for (let rIdx = 0; rIdx < summaryRows.length; rIdx++) {
+        const pctAddr = XLSX.utils.encode_cell({ r: rIdx + 1, c: 10 });
+        if (ws1[pctAddr] && typeof ws1[pctAddr].v === 'number') {
+            ws1[pctAddr].z = '+0.0%;-0.0%;0.0%';
+        }
+    }
     ws1['!cols'] = [
         { wch: 22 }, { wch: 12 }, { wch: 7 }, { wch: 7 }, { wch: 10 }, { wch: 10 },
-        { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 18 },
+        { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 18 }, { wch: 15 },
         { wch: 14 }, { wch: 13 }, { wch: 14 }, { wch: 14 }, { wch: 14 },
-        { wch: 24 }, { wch: 12 }
+        { wch: 26 }, { wch: 12 }
     ];
 
     const ws2 = XLSX.utils.json_to_sheet(
