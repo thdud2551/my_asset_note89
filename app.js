@@ -1011,6 +1011,7 @@ function goHomeAndResetUI() {
     if (typeof setSum3Mode === 'function') setSum3Mode('month');
     if (typeof setSum3Nature === 'function') setSum3Nature('all');
     if (typeof setSum3Basis === 'function') setSum3Basis('consume');
+    if (typeof setSum3InsightTab === 'function') setSum3InsightTab('pace');
 
     // 6. [자산 현황] 6개월 추이 · 보유자산/부채 아코디언 기본 접힘 · 결산기록 최근 4건 기본
     if (typeof asset5ExpandedBank !== 'undefined') asset5ExpandedBank = {};

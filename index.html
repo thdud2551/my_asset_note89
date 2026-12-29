@@ -744,44 +744,61 @@
         </div>
       </div>
 
-      <!-- 1행: 카테고리별 지출 비중 | 대분류·소분류별 지출 추이 -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5 items-start">
-        <div class="box-psyduck p-4 sm:p-5 rounded-3xl shadow-sm space-y-4">
-          <div class="flex justify-between items-center border-b border-amber-200 pb-2.5">
+      <!-- 슬림 인사이트 바 (KPI 아래 · 소비 페이스 / 고액 지출 TOP 5 탭 전환) -->
+      <div class="bg-white p-3.5 sm:p-4 rounded-2xl border border-gray-200 shadow-sm space-y-3">
+        <div class="flex flex-wrap justify-between items-center gap-2 border-b border-gray-100 pb-2.5">
+          <div class="flex bg-gray-100 p-0.5 rounded-full gap-0.5 border border-gray-200">
+            <button type="button" onclick="setSum3InsightTab('pace')" id="sum3InsightTab_pace" class="px-3 py-1 text-xs font-bold rounded-full border border-pink-300 bg-pink-100 text-pink-900 shadow-sm whitespace-nowrap transition sum3-pill-active-pink">소비 페이스</button>
+            <button type="button" onclick="setSum3InsightTab('top5')" id="sum3InsightTab_top5" class="px-3 py-1 text-xs font-bold rounded-full border border-transparent text-gray-500 hover:text-gray-700 whitespace-nowrap transition sum3-pill-inactive">고액 지출 TOP 5</button>
+          </div>
+          <span id="sum3InsightMeta" class="text-[11px] text-gray-500 font-bold whitespace-nowrap">소비 기준 · 전체</span>
+        </div>
+        <div id="sum3PacePanel">
+          <div id="sum3PaceBody" class="grid grid-cols-2 lg:grid-cols-4 gap-2.5"></div>
+        </div>
+        <div id="sum3Top5Panel" class="hidden">
+          <div id="sum3Top5List" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2"></div>
+        </div>
+      </div>
+
+      <!-- 1행: 카테고리별 지출 비중 | 대분류·소분류별 지출 추이 (동일 높이) -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5 items-stretch">
+        <div class="box-psyduck h-full flex flex-col p-4 sm:p-5 rounded-3xl shadow-sm space-y-4">
+          <div class="flex justify-between items-center border-b border-amber-200 pb-2.5 shrink-0">
             <h3 class="title-font text-lg text-amber-900">카테고리별 지출 비중</h3>
             <span class="text-[11px] text-gray-500">소분류 클릭 시 우측 추이 연동</span>
           </div>
-          <div class="flex flex-col sm:flex-row items-center gap-5">
+          <div class="flex-1 flex flex-col sm:flex-row items-center gap-5 min-h-0">
             <div id="sum3DonutChart" class="w-40 h-40 rounded-full shrink-0 flex items-center justify-center relative shadow-inner bg-gray-100">
               <div class="w-24 h-24 rounded-full bg-white flex flex-col items-center justify-center text-center px-2 shadow-sm">
                 <span class="text-[10px] text-gray-400">총 소비</span>
                 <span id="sum3DonutCenter" class="text-xs font-bold text-gray-800 mt-0.5">0원</span>
               </div>
             </div>
-            <div id="sum3CategoryList" class="w-full flex-1 space-y-2 max-h-[340px] overflow-y-auto pr-1"></div>
+            <div id="sum3CategoryList" class="w-full flex-1 space-y-2 max-h-[248px] overflow-y-auto pr-1"></div>
           </div>
         </div>
 
-        <div class="bg-white p-4 sm:p-5 rounded-3xl shadow-sm border border-gray-200 space-y-3">
-          <div class="flex flex-col gap-1 border-b border-gray-100 pb-2.5">
+        <div class="bg-white h-full flex flex-col p-4 sm:p-5 rounded-3xl shadow-sm border border-gray-200 space-y-3">
+          <div class="flex flex-col gap-1 border-b border-gray-100 pb-2.5 shrink-0">
             <h3 id="sum3CatTrendTitle" class="title-font text-base sm:text-lg text-gray-800 leading-snug">대분류·소분류별 지출 추이</h3>
             <span id="sum3CatTrendStats" class="text-[11px] font-bold text-amber-700">합계 0원 · 월평균 0원</span>
           </div>
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid grid-cols-2 gap-2 shrink-0">
             <select id="sum3TrendMainCat" onchange="onSum3TrendMainChange()" class="p-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-700 focus:outline-none"></select>
             <select id="sum3TrendSubCat" onchange="onSum3TrendSubChange()" class="p-2 bg-gray-50 border border-gray-200 rounded-xl text-xs font-bold text-gray-700 focus:outline-none"></select>
           </div>
-          <div class="overflow-x-auto pb-1">
-            <div id="sum3CatTrendChart" class="grid gap-1.5 items-end h-44 pt-5 pb-1"></div>
+          <div class="overflow-x-auto pb-1 flex-1 flex flex-col justify-end">
+            <div id="sum3CatTrendChart" class="grid gap-1.5 items-end h-48 pt-5 pb-1"></div>
           </div>
         </div>
       </div>
 
-      <!-- 2행: 수입·저축 달성 현황 | 카드별 실적 달성률 -->
+      <!-- 2행: 저축 달성 현황 | 카드별 실적 달성률 -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5 items-start">
         <div id="sum3SavingsCard" class="bg-white p-4 sm:p-5 rounded-3xl shadow-sm border-2 border-emerald-100 space-y-3.5">
           <div class="flex justify-between items-center gap-2 border-b border-emerald-100 pb-2.5">
-            <h3 class="title-font text-lg text-emerald-900">수입 · 저축 달성 현황</h3>
+            <h3 class="title-font text-lg text-emerald-900">저축 달성 현황</h3>
             <button type="button" onclick="openMonthlySavingsGoalModal()" id="sum3EditSavingsBtn" class="text-[11px] px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 rounded-lg font-bold whitespace-nowrap">이번 달 목표 수정</button>
           </div>
           <div id="sum3SavingsBody" class="space-y-3"></div>
@@ -793,25 +810,6 @@
             <span id="sum3CardPerfPeriod" class="text-[11px] text-blue-700 font-bold">실적 관리 카드 기준</span>
           </div>
           <div id="sum3CardPerfList" class="space-y-3"></div>
-        </div>
-      </div>
-
-      <!-- 3행: 소비 페이스 요약 | 고액 지출 TOP 5 -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-5 items-start">
-        <div class="box-slowpoke p-4 sm:p-5 rounded-3xl shadow-sm space-y-3">
-          <div class="flex justify-between items-center gap-2 border-b border-pink-200 pb-2.5">
-            <h3 class="title-font text-lg text-pink-900">소비 페이스 요약</h3>
-            <span id="sum3PaceBadge" class="text-[11px] text-pink-700 font-bold whitespace-nowrap">소비 기준 · 전체</span>
-          </div>
-          <div id="sum3PaceBody" class="grid grid-cols-2 gap-2.5"></div>
-        </div>
-
-        <div class="bg-white p-4 sm:p-5 rounded-3xl shadow-sm border border-gray-200 space-y-3">
-          <div class="flex justify-between items-center gap-2 border-b border-gray-100 pb-2.5">
-            <h3 class="title-font text-lg text-gray-800">고액 지출 TOP 5</h3>
-            <span id="sum3Top5Subtitle" class="text-[11px] text-gray-400 font-bold whitespace-nowrap">상위 5건</span>
-          </div>
-          <div id="sum3Top5List" class="space-y-2"></div>
         </div>
       </div>
 
