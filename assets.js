@@ -1545,12 +1545,10 @@ function renderAsset5SnapshotList() {
         if (diffNet === null) return `<span class="text-gray-400">최초 기록</span>`;
         if (diffNet === 0) return `<span class="text-gray-500">변동 없음</span>`;
         const pctTxt = formatSnapshotDiffPctText(diffPct);
-        if (diffNet > 0) {
-            return `<div class="text-blue-600 font-bold leading-tight">+${diffNet.toLocaleString()}원</div>` +
-                (pctTxt ? `<div class="text-[10px] text-blue-500 font-bold leading-tight mt-0.5">(${pctTxt})</div>` : '');
-        }
-        return `<div class="text-rose-500 font-bold leading-tight">${diffNet.toLocaleString()}원</div>` +
-            (pctTxt ? `<div class="text-[10px] text-rose-400 font-bold leading-tight mt-0.5">(${pctTxt})</div>` : '');
+        const amtCls = diffNet > 0 ? 'text-blue-600' : 'text-rose-500';
+        const pctCls = diffNet > 0 ? 'text-blue-500' : 'text-rose-400';
+        const amtTxt = `${diffNet > 0 ? '+' : ''}${diffNet.toLocaleString()}원`;
+        return `<div class="relative font-bold ${amtCls}">${amtTxt}${pctTxt ? `<span class="absolute top-full right-0 mt-0.5 text-[10px] ${pctCls} font-bold leading-none whitespace-nowrap">(${pctTxt})</span>` : ''}</div>`;
     };
 
     const formatDiffInlineHtml = (diffNet, diffPct) => {
@@ -1593,18 +1591,18 @@ function renderAsset5SnapshotList() {
                     ${displayRows.map(({ snap, view, diffNet, diffPct }) => {
                         return `
                             <tr onclick="openAssetSnapshotDetailModal('${snap.periodKey}', '${asset5SnapshotFilter}')" class="hover:bg-amber-50/40 cursor-pointer transition">
-                                <td class="py-2.5 px-3 font-bold text-gray-800 whitespace-nowrap">
+                                <td class="py-3 px-3 font-bold text-gray-800 whitespace-nowrap">
                                     <div>${formatSnapshotPeriodLabel(snap.periodKey)}</div>
                                     <div class="text-[10px] text-gray-400 font-normal">저장일 ${escHtml(snap.savedAt || '-')}</div>
                                 </td>
-                                <td class="py-2.5 px-2.5 text-right font-bold text-blue-600 whitespace-nowrap">${view.totalAssets.toLocaleString()}원</td>
-                                <td class="py-2.5 px-2.5 text-right font-bold text-rose-500 whitespace-nowrap">${view.totalDebts.toLocaleString()}원</td>
-                                <td class="py-2.5 px-2.5 text-right font-bold whitespace-nowrap ${view.netWorth >= 0 ? 'text-gray-800' : 'text-rose-600'}">${view.netWorth.toLocaleString()}원</td>
-                                <td class="py-2.5 pl-2 pr-4 text-right whitespace-nowrap">${formatDiffTableHtml(diffNet, diffPct)}</td>
-                                <td class="py-2.5 pl-4 pr-3 border-l border-gray-100 align-middle">
+                                <td class="py-3 px-2.5 text-right font-bold text-blue-600 whitespace-nowrap">${view.totalAssets.toLocaleString()}원</td>
+                                <td class="py-3 px-2.5 text-right font-bold text-rose-500 whitespace-nowrap">${view.totalDebts.toLocaleString()}원</td>
+                                <td class="py-3 px-2.5 text-right font-bold whitespace-nowrap ${view.netWorth >= 0 ? 'text-gray-800' : 'text-rose-600'}">${view.netWorth.toLocaleString()}원</td>
+                                <td class="py-3 pl-2 pr-4 text-right whitespace-nowrap">${formatDiffTableHtml(diffNet, diffPct)}</td>
+                                <td class="py-3 pl-4 pr-3 border-l border-gray-100 align-middle">
                                     ${snap.memo ? `<div class="text-[11px] text-gray-600 line-clamp-2 break-words leading-snug" title="${escHtml(snap.memo)}">${escHtml(snap.memo)}</div>` : `<span class="text-[11px] text-gray-300">-</span>`}
                                 </td>
-                                <td class="py-2.5 px-2 text-center whitespace-nowrap space-x-1" onclick="event.stopPropagation()">
+                                <td class="py-3 px-2 text-center whitespace-nowrap space-x-1" onclick="event.stopPropagation()">
                                     <button type="button" onclick="openAssetSnapshotDetailModal('${snap.periodKey}', '${asset5SnapshotFilter}')" class="px-2 py-0.5 bg-gray-100 hover:bg-gray-200 rounded text-gray-700 font-bold">상세</button>
                                     <button type="button" onclick="deleteAssetSnapshot('${snap.periodKey}')" class="px-2 py-0.5 bg-red-50 hover:bg-red-100 rounded text-red-600 font-bold">삭제</button>
                                 </td>
