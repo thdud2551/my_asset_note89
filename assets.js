@@ -1677,8 +1677,6 @@ function openSaveAssetSnapshotModal(defaultYear, defaultQuarter) {
         yearOpts += `<option value="${y}" ${y === def.year ? 'selected' : ''}>${y}년</option>`;
     }
 
-    const existing = (db.assetSnapshots || []).find(s => s.periodKey === getQuarterPeriodKey(def.year, def.quarter));
-
     openCustomModal(`
         <div class="flex justify-between items-start gap-2 border-b border-amber-100 pb-3">
             <div class="min-w-0 flex-1">
@@ -1709,7 +1707,7 @@ function openSaveAssetSnapshotModal(defaultYear, defaultQuarter) {
 
         <div class="text-xs space-y-1">
             <label class="block font-bold text-gray-600">결산 메모 (선택)</label>
-            <input type="text" id="snapSaveMemo" value="${escHtml(existing ? (existing.memo || '') : '')}" placeholder="예: 분기 말 평가액 갱신 및 잔액 보정 완료" class="w-full p-2.5 border border-gray-300 rounded-xl text-xs">
+            <input type="text" id="snapSaveMemo" value="" autocomplete="off" placeholder="예: 분기 말 평가액 갱신 및 잔액 보정 완료" class="w-full p-2.5 border border-gray-300 rounded-xl text-xs">
             <p class="text-[11px] text-gray-400">저장 전 [보유 자산 상세]에서 투자·실물 평가액 갱신과 잔액 보정을 마치면 가장 정확합니다.</p>
         </div>
 
