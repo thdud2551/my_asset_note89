@@ -780,7 +780,7 @@ function openInstallmentDetailModal(txId) {
                     <span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-bold">${escHtml(it.card.name)}${getAsset5ClosedBadge(it.card)}</span>
                     <h3 class="title-font text-xl text-purple-900">${escHtml(it.tx.memo)}</h3>
                 </div>
-                <div class="text-[11px] text-gray-500 mt-0.5">결제일 ${it.tx.date} · ${escHtml(it.tx.catMain)}${it.tx.catSub ? '/' + escHtml(it.tx.catSub) : ''} · 완납 예정 ${ly}년 ${Number(lm)}월</div>
+                <div class="text-[11px] text-gray-500 mt-0.5">결제일 ${it.tx.date} · ${formatCatPathHtml(it.tx.catMain, it.tx.catSub, 'font-bold text-gray-700', 'font-normal text-gray-500', 'text-gray-400 font-normal mx-1')} · 완납 예정 ${ly}년 ${Number(lm)}월</div>
             </div>
             <button type="button" onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600 shrink-0 whitespace-nowrap">닫기</button>
         </div>
@@ -957,7 +957,7 @@ function openCardUnpaidDetailModal(cardId) {
                         <span class="truncate">${escHtml(it.memo)}</span>
                         ${it.installmentMonths > 1 ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 whitespace-nowrap">${it.installmentIndex}/${it.installmentMonths}회차</span>` : ''}
                     </div>
-                    <div class="text-[10px] text-gray-400 mt-0.5">${it.date} · ${escHtml(it.catMain)}${it.catSub ? '/' + escHtml(it.catSub) : ''}</div>
+                    <div class="text-[10px] text-gray-400 mt-0.5">${it.date} · ${formatCatPathHtml(it.catMain, it.catSub, 'font-bold text-gray-600', 'font-normal text-gray-400', 'text-gray-300 font-normal mx-0.5')}</div>
                 </div>
                 <span class="font-bold text-gray-800 shrink-0 whitespace-nowrap">${it.billAmount.toLocaleString()}원</span>
             </div>`).join('')}</div>`;

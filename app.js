@@ -283,6 +283,13 @@ function getOwnerBadgeHtml(owner) {
     return `<span class="text-[10px] px-1.5 py-0.5 rounded font-bold whitespace-nowrap ${cls}">${escHtml(owner)}</span>`;
 }
 
+// 대분류 > 소분류 계층 표기 (연회색 꺾쇠 + 소분류 톤 분리)
+function formatCatPathHtml(catMain, catSub, mainCls = 'font-bold text-gray-800', subCls = 'font-normal text-gray-500', sepCls = 'text-gray-400 font-normal mx-1') {
+    const mainHtml = `<span class="${mainCls}">${escHtml(catMain || '')}</span>`;
+    if (!catSub) return mainHtml;
+    return `${mainHtml}<span class="${sepCls}">&gt;</span><span class="${subCls}">${escHtml(catSub)}</span>`;
+}
+
 // 지출형 거래 또는 '지출 분석(고정비)에 포함' 체크된 정기 이체·저축 여부 판별
 function isTxIncludedInExpense(t) {
     if (!t) return false;
@@ -1714,7 +1721,7 @@ function buildSelectedDayTxCardHtml(t) {
             <div class="space-y-0.5">
                 <div class="flex items-center gap-1.5 flex-wrap">
                     <span class="px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 font-bold text-[10px]">${escHtml(t.user)}</span>
-                    <span class="font-bold text-amber-900">${escHtml(t.catMain)}${t.catSub ? ' · ' + escHtml(t.catSub) : ''}</span>
+                    <span class="inline-flex items-center flex-wrap">${formatCatPathHtml(t.catMain, t.catSub, 'font-bold text-amber-900', 'font-medium text-gray-600')}</span>
                     ${autoBadge}${preBadge}${incBadge}${instBadge}<span class="text-gray-800">${escHtml(getDisplayTxMemo(t))}</span>
                 </div>
                 <div class="text-[11px] text-gray-400">${escHtml(t.type)} | ${methodDisplayHtml}${instSub}</div>
@@ -1858,7 +1865,7 @@ function buildTxListTableRowHtml(t, isPreRow = false) {
     const catMethodHtml = `
         <div class="flex items-center gap-1 flex-wrap">
             <span class="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 font-bold shrink-0">${escHtml(t.type)}</span>
-            <span class="font-bold text-gray-800">${escHtml(t.catMain)}</span>${t.catSub ? `<span class="text-gray-400">/${escHtml(t.catSub)}</span>` : ''}
+            <span class="inline-flex items-center flex-wrap">${formatCatPathHtml(t.catMain, t.catSub, 'font-bold text-gray-800', 'font-normal text-gray-500')}</span>
         </div>
         <div class="text-[10px] ${isTr ? 'text-purple-600' : 'text-gray-500'} mt-0.5 truncate max-w-[180px]" title="${escHtml(methodText)}">${methodHtml}</div>`;
 
@@ -1910,7 +1917,7 @@ function buildTxListMobileCardHtml(t) {
                     <span class="text-[11px] font-bold text-gray-500 whitespace-nowrap">${shortDate}</span>
                     ${getOwnerBadgeHtml(t.user)}
                     <span class="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 font-bold whitespace-nowrap">${escHtml(t.type)}</span>
-                    <span class="font-bold text-amber-900 truncate">${escHtml(t.catMain)}${t.catSub ? '/' + escHtml(t.catSub) : ''}</span>
+                    <span class="truncate">${formatCatPathHtml(t.catMain, t.catSub, 'font-bold text-amber-900', 'font-medium text-gray-600')}</span>
                 </div>
                 <span class="font-bold text-sm shrink-0 whitespace-nowrap ${amtColor}">${sign}${Number(t.displayAmount).toLocaleString()}원</span>
             </div>

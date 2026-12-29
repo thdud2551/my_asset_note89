@@ -500,7 +500,7 @@ function renderSum3CatTrendChart() {
     const nowYM = formatYM(todayObj.getFullYear(), todayObj.getMonth() + 1);
     const firstYM = getSum3FirstRecordYM(nowYM);
     const subLabel = sum3TrendSub === '전체' ? '전체' : (sum3TrendSub === '__NONE__' ? '소분류 없음' : sum3TrendSub);
-    const targetName = sum3TrendMain ? `${sum3TrendMain}${sum3TrendSub !== '전체' ? ' · ' + subLabel : ''}` : '분류 미선택';
+    const targetName = sum3TrendMain ? `${sum3TrendMain}${sum3TrendSub !== '전체' ? ' > ' + subLabel : ''}` : '분류 미선택';
     titleEl.textContent = isYear ? `${sum3Year}년 [${targetName}] 추이` : `최근 6개월 [${targetName}] 추이`;
 
     if (!sum3TrendMain) {
@@ -906,7 +906,9 @@ function renderSum3Top5(items, totalSpend) {
             ? ` (할부 ${it.instIndex}/${it.instMonths}회차 · 총 ${it.totalAmount.toLocaleString()}원)`
             : '';
         const memoTxt = it.memo || it.catMain || '-';
-        const subMeta = `${it.catMain}${it.catSub ? '/' + it.catSub : ''}${showUser && it.user ? ' · ' + it.user : ''}`;
+        const subMetaTitle = `${it.catMain}${it.catSub ? ' > ' + it.catSub : ''}${showUser && it.user ? ' · ' + it.user : ''}`;
+        const catMetaHtml = formatCatPathHtml(it.catMain, it.catSub, 'font-bold text-gray-600', 'font-normal text-gray-400', 'text-gray-300 font-normal mx-0.5');
+        const userMetaHtml = (showUser && it.user) ? `<span class="text-gray-300 mx-1">·</span><span class="text-gray-400">${escHtml(it.user)}</span>` : '';
 
         return `
             <div class="bg-gray-50 p-2.5 rounded-xl border border-gray-100 flex flex-col justify-between space-y-1.5 text-xs min-w-0" title="${escHtml(memoTxt)}${instTitle}">
@@ -920,7 +922,7 @@ function renderSum3Top5(items, totalSpend) {
                 </div>
                 <div class="font-bold text-gray-800 truncate leading-snug">${escHtml(memoTxt)}</div>
                 <div class="flex items-baseline justify-between gap-1.5 pt-0.5">
-                    <span class="text-[10px] text-gray-400 truncate">${escHtml(subMeta)}</span>
+                    <span class="text-[10px] text-gray-400 truncate" title="${escHtml(subMetaTitle)}">${catMetaHtml}${userMetaHtml}</span>
                     <span class="font-bold text-sm text-rose-500 whitespace-nowrap shrink-0">${it.amount.toLocaleString()}원</span>
                 </div>
             </div>`;
