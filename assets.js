@@ -1,7 +1,9 @@
 // =========================================================
-// [5. 자산 현황] 전용 모듈 (5개 자산 그룹 · 마통 자동전환 · 카드 일시불/할부 · 리볼빙 상환 차감 · 해지 자산 · 반기 결산)
+// [5. 자산 현황] 전용 모듈 (5개 자산 그룹 · 마통 자동전환 · 카드 일시불/할부 · 리볼빙 상환 차감 · 해지 자산 · 분기/반기/연간 결산 & 엑셀)
 // =========================================================
-let asset5TrendMode = '6m'; // '6m' | 'year' | 'half'
+let asset5TrendMode = '6m'; // '6m' | 'year' | 'snapshot'
+let asset5TrendSubMode = 'quarter'; // 'quarter' | 'half' | 'year'
+let asset5SnapshotFilter = 'quarter'; // 'quarter' | 'half' | 'year'
 let asset5ExpandedBank = {}; // key: 'cash' | 'voucher' | 'saving' | 'invest' | 'real'
 let asset5ExpandedDebt = {}; // key: 'loan' | 'card' | 'installment'
 
@@ -361,16 +363,50 @@ function toggleAllAsset5DebtGroups() {
 }
 
 function setAsset5TrendMode(mode) {
-    asset5TrendMode = mode;
+    asset5TrendMode = (mode === 'half') ? 'snapshot' : mode;
     const activeCls = "px-2.5 sm:px-3 py-1 text-xs font-bold rounded-full border border-blue-300 bg-blue-100 text-blue-900 shadow-sm whitespace-nowrap transition sum3-pill-active-blue";
     const inactiveCls = "px-2.5 sm:px-3 py-1 text-xs font-bold rounded-full border border-transparent text-gray-500 hover:text-gray-700 whitespace-nowrap transition sum3-pill-inactive";
     const b6 = document.getElementById('asset5Trend6m');
     const by = document.getElementById('asset5TrendYear');
-    const bh = document.getElementById('asset5TrendHalf');
-    if (b6) b6.className = mode === '6m' ? activeCls : inactiveCls;
-    if (by) by.className = mode === 'year' ? activeCls : inactiveCls;
-    if (bh) bh.className = mode === 'half' ? activeCls : inactiveCls;
+    const bs = document.getElementById('asset5TrendSnapshot');
+    if (b6) b6.className = asset5TrendMode === '6m' ? activeCls : inactiveCls;
+    if (by) by.className = asset5TrendMode === 'year' ? activeCls : inactiveCls;
+    if (bs) bs.className = asset5TrendMode === 'snapshot' ? activeCls : inactiveCls;
+
+    const subWrap = document.getElementById('asset5TrendSubWrap');
+    if (subWrap) subWrap.classList.toggle('hidden', asset5TrendMode !== 'snapshot');
+    updateAsset5TrendSubButtons();
     renderAsset5TrendChart();
+}
+
+function updateAsset5TrendSubButtons() {
+    const activeCls = "px-2.5 py-0.5 text-[11px] font-bold rounded-full border border-amber-300 bg-amber-100 text-amber-900 shadow-sm whitespace-nowrap transition sum3-pill-active-amber";
+    const inactiveCls = "px-2.5 py-0.5 text-[11px] font-bold rounded-full border border-transparent text-gray-500 hover:text-gray-700 whitespace-nowrap transition sum3-pill-inactive";
+    ['quarter', 'half', 'year'].forEach(k => {
+        const el = document.getElementById('asset5TrendSub_' + k);
+        if (el) el.className = (k === asset5TrendSubMode) ? activeCls : inactiveCls;
+    });
+}
+
+function setAsset5TrendSubMode(subMode) {
+    asset5TrendSubMode = subMode;
+    updateAsset5TrendSubButtons();
+    renderAsset5TrendChart();
+}
+
+function updateAsset5SnapshotFilterButtons() {
+    const activeCls = "px-2.5 py-1 text-xs font-bold rounded-full border border-amber-300 bg-amber-100 text-amber-900 shadow-sm whitespace-nowrap transition sum3-pill-active-amber";
+    const inactiveCls = "px-2.5 py-1 text-xs font-bold rounded-full border border-transparent text-gray-500 hover:text-gray-700 whitespace-nowrap transition sum3-pill-inactive";
+    ['quarter', 'half', 'year'].forEach(k => {
+        const el = document.getElementById('asset5SnapFilter_' + k);
+        if (el) el.className = (k === asset5SnapshotFilter) ? activeCls : inactiveCls;
+    });
+}
+
+function setAsset5SnapshotFilter(cadence) {
+    asset5SnapshotFilter = cadence;
+    updateAsset5SnapshotFilterButtons();
+    renderAsset5SnapshotList();
 }
 
 function renderTab5() {
@@ -675,7 +711,7 @@ function openInstallmentDetailModal(txId) {
 
     openCustomModal(`
         <div class="flex justify-between items-start gap-2 border-b border-purple-100 pb-3">
-            <div>
+            <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-1.5 flex-wrap">
                     ${getOwnerBadgeHtml(it.card.owner)}
                     <span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-bold">${escHtml(it.card.name)}${getAsset5ClosedBadge(it.card)}</span>
@@ -683,7 +719,7 @@ function openInstallmentDetailModal(txId) {
                 </div>
                 <div class="text-[11px] text-gray-500 mt-0.5">결제일 ${it.tx.date} · ${escHtml(it.tx.catMain)}${it.tx.catSub ? '/' + escHtml(it.tx.catSub) : ''} · 완납 예정 ${ly}년 ${Number(lm)}월</div>
             </div>
-            <button onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600">닫기</button>
+            <button type="button" onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600 shrink-0 whitespace-nowrap">닫기</button>
         </div>
 
         <div class="bg-purple-50 p-3.5 rounded-2xl border border-purple-200 grid grid-cols-3 gap-2 text-center text-xs">
@@ -711,7 +747,7 @@ function openInstallmentDetailModal(txId) {
 
         <div class="flex gap-2 pt-2 border-t border-gray-100">
             <button onclick="closeCustomModal(); switchMainTab('tab2');" class="flex-1 py-2.5 btn-pink rounded-xl text-xs shadow-sm">결제·출금에서 선결제/정산</button>
-            <button onclick="closeCustomModal()" class="px-5 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold">닫기</button>
+            <button type="button" onclick="closeCustomModal()" class="px-5 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold shrink-0 whitespace-nowrap">닫기</button>
         </div>`);
 }
 
@@ -865,14 +901,14 @@ function openCardUnpaidDetailModal(cardId) {
 
     openCustomModal(`
         <div class="flex justify-between items-start gap-2 border-b border-pink-100 pb-3">
-            <div>
-                <div class="flex items-center gap-1.5">
+            <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5 flex-wrap">
                     ${getOwnerBadgeHtml(card.owner)}
                     <h3 class="title-font text-xl text-pink-900">${escHtml(card.name)}${getAsset5ClosedBadge(card)} 미결제 상세</h3>
                 </div>
                 <div class="text-[11px] text-gray-500 mt-0.5">${todayStr} 기준 · 매월 ${card.payDay}일 결제 · 출금: ${getAsset5LabelHtml(card.linkedAccount)}</div>
             </div>
-            <button onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600">닫기</button>
+            <button type="button" onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600 shrink-0 whitespace-nowrap">닫기</button>
         </div>
 
         <div class="bg-pink-50 p-3.5 rounded-2xl border border-pink-200 space-y-2 text-xs">
@@ -909,7 +945,7 @@ function openCardUnpaidDetailModal(cardId) {
 
         <div class="flex gap-2 pt-2 border-t border-gray-100">
             <button onclick="closeCustomModal(); switchMainTab('tab2');" class="flex-1 py-2.5 btn-pink rounded-xl text-xs shadow-sm">결제·출금 탭에서 대금 정산</button>
-            <button onclick="closeCustomModal()" class="px-5 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold">닫기</button>
+            <button type="button" onclick="closeCustomModal()" class="px-5 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold shrink-0 whitespace-nowrap">닫기</button>
         </div>`);
 }
 
@@ -960,39 +996,49 @@ function renderAsset5TrendChart() {
     const titleEl = document.getElementById('asset5TrendTitle');
     if (!chartEl) return;
 
-    const isHalf = (asset5TrendMode === 'half');
+    const isSnapshot = (asset5TrendMode === 'snapshot');
     const isYear = (asset5TrendMode === 'year');
     const curY = todayObj.getFullYear(), curM = todayObj.getMonth() + 1;
     const curYM = formatYM(curY, curM);
     const firstYM = getAssetFirstRecordYM(curYM);
 
-    if (isHalf) {
-        titleEl.textContent = '반기별 순자산 추이 (6월 말 · 12월 말)';
-        const { visibleRows, hiddenManualAllCount } = getVisibleSnapshotsForCurrentUser();
+    if (isSnapshot) {
+        const subTitleMap = {
+            quarter: '분기별 순자산 추이 (3·6·9·12월 말)',
+            half: '반기별 순자산 추이 (6·12월 말)',
+            year: '연간 순자산 추이 (매년 12월 말)'
+        };
+        titleEl.textContent = subTitleMap[asset5TrendSubMode] || subTitleMap.quarter;
+
+        const { visibleRows, hiddenManualAllCount } = getVisibleSnapshotsForCurrentUser(asset5TrendSubMode);
         if (visibleRows.length === 0) {
             chartEl.style.gridTemplateColumns = '1fr';
             chartEl.style.minWidth = '';
+            const emptyCadenceMsg = asset5TrendSubMode === 'half'
+                ? '저장된 반기(6월·12월 말) 결산 기록이 없습니다.'
+                : (asset5TrendSubMode === 'year'
+                    ? '저장된 연간(12월 말) 결산 기록이 없습니다.'
+                    : '저장된 분기 자산 결산 기록이 없습니다.');
             const extraNote = hiddenManualAllCount > 0
                 ? `<div class="text-[11px] text-amber-700">※ 수동 입력(전체 기준) 결산 ${hiddenManualAllCount}건은 상단 [전체 합산] 보기에서 표시됩니다.</div>`
                 : '';
             chartEl.innerHTML = `
                 <div class="flex flex-col items-center justify-center h-full text-center gap-2.5 py-6 px-3 bg-gray-50 rounded-2xl border border-gray-100">
-                    <div class="text-xs text-gray-500 font-bold">저장된 반기 자산 결산 기록이 없습니다.</div>
+                    <div class="text-xs text-gray-500 font-bold">${emptyCadenceMsg}</div>
                     ${extraNote}
                     <div class="flex flex-wrap justify-center gap-2">
-                        <button type="button" onclick="openSaveHalfYearSnapshotModal()" class="px-3 py-1.5 btn-yellow rounded-xl text-xs shadow-sm">+ 현재 자산 결산 저장</button>
-                        <button type="button" onclick="openManualHalfYearSnapshotModal()" class="px-3 py-1.5 bg-white hover:bg-gray-100 border border-gray-200 text-gray-700 font-bold rounded-xl text-xs">+ 과거 반기 입력</button>
+                        <button type="button" onclick="openSaveAssetSnapshotModal()" class="px-3 py-1.5 btn-yellow rounded-xl text-xs shadow-sm whitespace-nowrap">+ 결산 저장</button>
+                        <button type="button" onclick="openManualAssetSnapshotModal()" class="px-3 py-1.5 bg-white hover:bg-gray-100 border border-gray-200 text-gray-700 font-bold rounded-xl text-xs whitespace-nowrap">+ 과거 결산 입력</button>
                     </div>
                 </div>`;
             return;
         }
 
         const points = visibleRows.map((row, idx) => ({
-            label: formatHalfYearShortLabel(row.snap.periodKey),
-            fullLabel: formatHalfYearLabel(row.snap.periodKey),
+            label: formatSnapshotShortLabel(row.snap.periodKey, asset5TrendSubMode),
+            fullLabel: formatSnapshotPeriodLabel(row.snap.periodKey),
             amt: row.view.netWorth,
             active: idx === visibleRows.length - 1,
-            isEmpty: false,
             periodKey: row.snap.periodKey
         }));
         const maxAbs = Math.max(...points.map(p => Math.abs(p.amt)), 1);
@@ -1009,7 +1055,7 @@ function renderAsset5TrendChart() {
             const negColor = p.active ? 'bg-rose-500' : 'bg-rose-300';
 
             return `
-                <div onclick="openAssetSnapshotDetailModal('${p.periodKey}')" class="flex flex-col items-center h-full px-0.5 cursor-pointer hover:opacity-80 transition" title="${p.fullLabel}: 순자산 ${p.amt.toLocaleString()}원 (클릭하여 상세 보기)">
+                <div onclick="openAssetSnapshotDetailModal('${p.periodKey}', '${asset5TrendSubMode}')" class="flex flex-col items-center h-full px-0.5 cursor-pointer hover:opacity-80 transition" title="${p.fullLabel}: 순자산 ${p.amt.toLocaleString()}원 (클릭하여 상세 보기)">
                     <div class="w-full h-20 flex flex-col justify-end items-center gap-0.5 pb-0.5">
                         ${isPos ? `<span class="text-[10px] font-bold whitespace-nowrap ${p.active ? 'text-blue-700' : 'text-blue-500'}">${txt}</span>
                                    <div class="w-full ${barW} rounded-t-md transition-all ${posColor}" style="height:${hPct}%"></div>` : ''}
@@ -1235,51 +1281,84 @@ function resetValuationOffset(assetId) {
 }
 
 // =========================================================
-// 반기 자산 결산 (6월 말 · 12월 말 스냅샷 저장 · 조회 · 과거 수동 입력)
+// 분기 자산 결산 (3·6·9·12월 말 저장 · 분기/반기/연간 추이 · 과거 수동 입력 · 엑셀 다운로드)
 // =========================================================
-function formatHalfYearLabel(periodKey) {
-    if (!periodKey || !periodKey.includes('-')) return periodKey || '-';
-    const [y, m] = periodKey.split('-').map(Number);
-    return m === 6 ? `${y}년 6월 말 (상반기)` : `${y}년 12월 말 (하반기)`;
+function getQuarterFromPeriodKey(periodKey, fallbackQuarter = 4) {
+    if (!periodKey || !String(periodKey).includes('-')) return Number(fallbackQuarter) || 4;
+    const m = Number(String(periodKey).split('-')[1]) || 0;
+    if (m === 3) return 1;
+    if (m === 6) return 2;
+    if (m === 9) return 3;
+    if (m === 12) return 4;
+    return Number(fallbackQuarter) || 4;
 }
 
-function formatHalfYearShortLabel(periodKey) {
-    if (!periodKey || !periodKey.includes('-')) return periodKey || '-';
-    const [y, m] = periodKey.split('-');
-    return `${String(y).slice(2)}.${m}`;
+function getQuarterPeriodKey(year, quarter) {
+    const mMap = { 1: '03', 2: '06', 3: '09', 4: '12' };
+    return `${year}-${mMap[Number(quarter)] || '12'}`;
 }
 
-function getHalfYearPeriodKey(year, half) {
-    return `${year}-${half === 1 ? '06' : '12'}`;
+function getQuarterAsOfDate(year, quarter) {
+    const dMap = { 1: '03-31', 2: '06-30', 3: '09-30', 4: '12-31' };
+    return `${year}-${dMap[Number(quarter)] || '12-31'}`;
 }
 
-function getHalfYearAsOfDate(year, half) {
-    return half === 1 ? `${year}-06-30` : `${year}-12-31`;
+function formatSnapshotPeriodLabel(periodKey) {
+    if (!periodKey || !String(periodKey).includes('-')) return periodKey || '-';
+    const [y, m] = String(periodKey).split('-').map(Number);
+    const q = getQuarterFromPeriodKey(periodKey);
+    return `${y}년 ${q}분기 (${m}월 말)`;
 }
 
-// 6월 15일~7월 15일(상반기) / 12월 15일~1월 15일(하반기) 결산 안내 대상 반환
-function getRecommendedHalfYearTarget(now = new Date()) {
+function formatSnapshotShortLabel(periodKey, cadence = 'quarter') {
+    if (!periodKey || !String(periodKey).includes('-')) return periodKey || '-';
+    const [yStr, mStr] = String(periodKey).split('-');
+    const y2 = String(yStr).slice(2);
+    const m = Number(mStr);
+    const q = getQuarterFromPeriodKey(periodKey);
+    if (cadence === 'year') return `${yStr}년`;
+    if (cadence === 'half') return `${y2}.${m === 6 ? '상' : '하'}`;
+    return `${y2}.${q}Q`;
+}
+
+function matchesSnapshotCadence(snap, cadence = 'quarter') {
+    if (!snap) return false;
+    const q = Number(snap.quarter) || getQuarterFromPeriodKey(snap.periodKey);
+    if (cadence === 'half') return q === 2 || q === 4;
+    if (cadence === 'year') return q === 4;
+    return true;
+}
+
+// 매 분기 말 전후 (25일 ~ 익월 5일) 결산 안내 대상 반환
+function getRecommendedQuarterTarget(now = new Date()) {
     const y = now.getFullYear();
     const m = now.getMonth() + 1;
     const d = now.getDate();
-    if ((m === 6 && d >= 15) || (m === 7 && d <= 15)) {
-        return { year: y, half: 1, periodKey: `${y}-06`, asOfDate: `${y}-06-30` };
+
+    if ((m === 3 && d >= 25) || (m === 4 && d <= 5)) {
+        return { year: y, quarter: 1, periodKey: `${y}-03`, asOfDate: `${y}-03-31` };
     }
-    if (m === 12 && d >= 15) {
-        return { year: y, half: 2, periodKey: `${y}-12`, asOfDate: `${y}-12-31` };
+    if ((m === 6 && d >= 25) || (m === 7 && d <= 5)) {
+        return { year: y, quarter: 2, periodKey: `${y}-06`, asOfDate: `${y}-06-30` };
     }
-    if (m === 1 && d <= 15) {
-        return { year: y - 1, half: 2, periodKey: `${y - 1}-12`, asOfDate: `${y - 1}-12-31` };
+    if ((m === 9 && d >= 25) || (m === 10 && d <= 5)) {
+        return { year: y, quarter: 3, periodKey: `${y}-09`, asOfDate: `${y}-09-30` };
+    }
+    if (m === 12 && d >= 25) {
+        return { year: y, quarter: 4, periodKey: `${y}-12`, asOfDate: `${y}-12-31` };
+    }
+    if (m === 1 && d <= 5) {
+        return { year: y - 1, quarter: 4, periodKey: `${y - 1}-12`, asOfDate: `${y - 1}-12-31` };
     }
     return null;
 }
 
-function getDefaultHalfYearForModal(now = new Date()) {
-    const rec = getRecommendedHalfYearTarget(now);
-    if (rec) return { year: rec.year, half: rec.half };
+function getDefaultQuarterForModal(now = new Date()) {
+    const rec = getRecommendedQuarterTarget(now);
+    if (rec) return { year: rec.year, quarter: rec.quarter };
     const y = now.getFullYear();
     const m = now.getMonth() + 1;
-    return { year: y, half: m <= 6 ? 1 : 2 };
+    return { year: y, quarter: Math.ceil(m / 3) };
 }
 
 function getSortedAssetSnapshots() {
@@ -1288,13 +1367,13 @@ function getSortedAssetSnapshots() {
     );
 }
 
-// 저장된 스냅샷 1건을 현재 상단 사용자 필터 기준으로 집계
-function getEffectiveSnapshotView(snap) {
+// 저장된 스냅샷 1건을 현재 상단 사용자 필터 기준으로 집계 (ignoreUserFilter=true 시 전체 합산)
+function getEffectiveSnapshotView(snap, ignoreUserFilter = false) {
     if (!snap) return null;
     if (!snap.isManual && Array.isArray(snap.bankItems)) {
-        const bankItems = (snap.bankItems || []).filter(b => matchesGlobalUser(b.owner));
-        const debtItems = (snap.debtItems || []).filter(d => matchesGlobalUser(d.owner));
-        const cardDebtItems = (snap.cardDebtItems || []).filter(c => matchesGlobalUser(c.owner));
+        const bankItems = ignoreUserFilter ? [...snap.bankItems] : (snap.bankItems || []).filter(b => matchesGlobalUser(b.owner));
+        const debtItems = ignoreUserFilter ? [...(snap.debtItems || [])] : (snap.debtItems || []).filter(d => matchesGlobalUser(d.owner));
+        const cardDebtItems = ignoreUserFilter ? [...(snap.cardDebtItems || [])] : (snap.cardDebtItems || []).filter(c => matchesGlobalUser(c.owner));
 
         const groupTotals = { cash: 0, voucher: 0, saving: 0, invest: 0, real: 0 };
         let totalAssets = 0;
@@ -1318,7 +1397,7 @@ function getEffectiveSnapshotView(snap) {
             debtItems,
             cardDebtItems,
             isManual: false,
-            ownerScope: isAllGlobalUsersSelected() ? '전체' : getGlobalUserShortLabel()
+            ownerScope: (ignoreUserFilter || isAllGlobalUsersSelected()) ? '전체' : getGlobalUserShortLabel()
         };
     }
 
@@ -1346,13 +1425,14 @@ function getEffectiveSnapshotView(snap) {
     };
 }
 
-function getVisibleSnapshotsForCurrentUser() {
+function getVisibleSnapshotsForCurrentUser(cadence = 'quarter') {
     const allSorted = getSortedAssetSnapshots();
     const isAll = isAllGlobalUsersSelected();
     let hiddenManualAllCount = 0;
     const visibleRows = [];
 
     allSorted.forEach(snap => {
+        if (!matchesSnapshotCadence(snap, cadence)) return;
         if (snap.isManual) {
             const scope = snap.ownerScope || '전체';
             if (!isAll) {
@@ -1366,7 +1446,7 @@ function getVisibleSnapshotsForCurrentUser() {
         visibleRows.push({ snap, view: getEffectiveSnapshotView(snap) });
     });
 
-    // 시간순 직전 반기 대비 순자산 증감 계산
+    // 선택된 주기 내에서 직전 결산 대비 순자산 증감 계산
     visibleRows.forEach((row, idx) => {
         if (idx === 0) {
             row.diffNet = null;
@@ -1384,7 +1464,7 @@ function renderAsset5HalfYearBanner() {
     const bannerEl = document.getElementById('asset5HalfYearBanner');
     if (!bannerEl) return;
 
-    const target = getRecommendedHalfYearTarget(new Date());
+    const target = getRecommendedQuarterTarget(new Date());
     if (!target) {
         bannerEl.classList.add('hidden');
         bannerEl.innerHTML = '';
@@ -1398,37 +1478,47 @@ function renderAsset5HalfYearBanner() {
         return;
     }
 
-    const halfTxt = target.half === 1 ? '상반기' : '하반기';
     bannerEl.classList.remove('hidden');
     bannerEl.innerHTML = `
         <div class="flex items-center gap-2 flex-wrap min-w-0">
-            <span class="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 font-bold text-[10px] shrink-0">반기 자산 결산 시기</span>
-            <span class="text-gray-700 leading-snug"><b>${formatHalfYearLabel(target.periodKey)}</b> 결산 기록이 아직 없습니다. 평가액 갱신과 잔액 보정을 마친 뒤 저장해 보세요.</span>
+            <span class="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 font-bold text-[10px] shrink-0">분기 자산 결산 시기</span>
+            <span class="text-gray-700 leading-snug"><b>${formatSnapshotPeriodLabel(target.periodKey)}</b> 결산 기록이 아직 없습니다. 평가액 갱신과 잔액 보정을 마친 뒤 저장해 보세요.</span>
         </div>
-        <button type="button" onclick="openSaveHalfYearSnapshotModal(${target.year}, ${target.half})" class="px-3 py-1.5 btn-yellow rounded-xl text-xs shadow-sm whitespace-nowrap shrink-0 ml-auto">${target.year}년 ${halfTxt} 결산 저장</button>`;
+        <button type="button" onclick="openSaveAssetSnapshotModal(${target.year}, ${target.quarter})" class="px-3 py-1.5 btn-yellow rounded-xl text-xs shadow-sm whitespace-nowrap shrink-0 ml-auto">${target.year}년 ${target.quarter}분기 결산 저장</button>`;
 }
 
 function renderAsset5SnapshotList() {
     const listEl = document.getElementById('asset5SnapshotList');
     const badgeEl = document.getElementById('asset5SnapshotCountBadge');
-    const { allSorted, visibleRows, hiddenManualAllCount } = getVisibleSnapshotsForCurrentUser();
+    updateAsset5SnapshotFilterButtons();
+
+    const { allSorted, visibleRows, hiddenManualAllCount } = getVisibleSnapshotsForCurrentUser(asset5SnapshotFilter);
 
     if (badgeEl) badgeEl.textContent = `${allSorted.length}건`;
     if (!listEl) return;
 
+    const diffHeaderLabel = asset5SnapshotFilter === 'year'
+        ? '전년 말 대비'
+        : (asset5SnapshotFilter === 'half' ? '전반기 대비' : '전분기 대비');
+
     if (visibleRows.length === 0) {
+        const emptyMsg = asset5SnapshotFilter === 'half'
+            ? '반기(6월·12월 말)에 해당하는 결산 기록이 없습니다.'
+            : (asset5SnapshotFilter === 'year'
+                ? '연간(12월 말)에 해당하는 결산 기록이 없습니다.'
+                : '저장된 자산 결산 기록이 없습니다. 상단의 <b>[+ 결산 저장]</b> 또는 <b>[+ 과거 결산 입력]</b>으로 분기 말 자산을 보관해 보세요.');
         const extraNote = hiddenManualAllCount > 0
             ? `<div class="text-[11px] text-amber-700 mt-1">※ 수동 입력(전체 기준) ${hiddenManualAllCount}건은 상단 [전체 합산] 보기에서 확인할 수 있습니다.</div>`
             : '';
         listEl.innerHTML = `
             <div class="bg-gray-50 p-6 rounded-2xl border border-gray-200 text-center text-xs text-gray-400">
-                저장된 반기 결산 기록이 없습니다. 상단의 <b>[+ 결산 저장]</b> 또는 <b>[+ 과거 반기 입력]</b>으로 6월 말·12월 말 자산을 보관해 보세요.
+                ${emptyMsg}
                 ${extraNote}
             </div>`;
         return;
     }
 
-    // 최신 반기가 위로 오도록 역순 표시 (증감은 시간순 직전 반기 기준)
+    // 최신 결산이 위로 오도록 역순 표시 (증감은 시간순 직전 기록 기준)
     const displayRows = [...visibleRows].reverse();
 
     const formatDiffHtml = (diffNet) => {
@@ -1451,7 +1541,7 @@ function renderAsset5SnapshotList() {
                         <th class="py-2.5 px-3 text-right whitespace-nowrap">총 자산</th>
                         <th class="py-2.5 px-3 text-right whitespace-nowrap">총 부채</th>
                         <th class="py-2.5 px-3 text-right whitespace-nowrap">순자산</th>
-                        <th class="py-2.5 px-3 text-right whitespace-nowrap">직전 반기 대비</th>
+                        <th class="py-2.5 px-3 text-right whitespace-nowrap">${diffHeaderLabel}</th>
                         <th class="py-2.5 px-3 whitespace-nowrap">구분 · 메모</th>
                         <th class="py-2.5 px-3 text-center whitespace-nowrap">관리</th>
                     </tr>
@@ -1462,9 +1552,9 @@ function renderAsset5SnapshotList() {
                             ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 font-bold whitespace-nowrap">수동${snap.ownerScope && snap.ownerScope !== '전체' ? ' · ' + escHtml(snap.ownerScope) : ''}</span>`
                             : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-bold whitespace-nowrap">계좌상세</span>`;
                         return `
-                            <tr onclick="openAssetSnapshotDetailModal('${snap.periodKey}')" class="hover:bg-amber-50/40 cursor-pointer transition">
+                            <tr onclick="openAssetSnapshotDetailModal('${snap.periodKey}', '${asset5SnapshotFilter}')" class="hover:bg-amber-50/40 cursor-pointer transition">
                                 <td class="py-2.5 px-3 font-bold text-gray-800 whitespace-nowrap">
-                                    <div>${formatHalfYearLabel(snap.periodKey)}</div>
+                                    <div>${formatSnapshotPeriodLabel(snap.periodKey)}</div>
                                     <div class="text-[10px] text-gray-400 font-normal">저장일 ${escHtml(snap.savedAt || '-')}</div>
                                 </td>
                                 <td class="py-2.5 px-3 text-right font-bold text-blue-600 whitespace-nowrap">${view.totalAssets.toLocaleString()}원</td>
@@ -1476,7 +1566,7 @@ function renderAsset5SnapshotList() {
                                     ${snap.memo ? `<div class="text-[10px] text-gray-500 truncate mt-0.5" title="${escHtml(snap.memo)}">${escHtml(snap.memo)}</div>` : ''}
                                 </td>
                                 <td class="py-2.5 px-3 text-center whitespace-nowrap space-x-1" onclick="event.stopPropagation()">
-                                    <button type="button" onclick="openAssetSnapshotDetailModal('${snap.periodKey}')" class="px-2 py-0.5 bg-gray-100 hover:bg-gray-200 rounded text-gray-700 font-bold">상세</button>
+                                    <button type="button" onclick="openAssetSnapshotDetailModal('${snap.periodKey}', '${asset5SnapshotFilter}')" class="px-2 py-0.5 bg-gray-100 hover:bg-gray-200 rounded text-gray-700 font-bold">상세</button>
                                     <button type="button" onclick="deleteAssetSnapshot('${snap.periodKey}')" class="px-2 py-0.5 bg-red-50 hover:bg-red-100 rounded text-red-600 font-bold">삭제</button>
                                 </td>
                             </tr>`;
@@ -1492,18 +1582,18 @@ function renderAsset5SnapshotList() {
                     ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 font-bold whitespace-nowrap">수동${snap.ownerScope && snap.ownerScope !== '전체' ? ' · ' + escHtml(snap.ownerScope) : ''}</span>`
                     : `<span class="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-bold whitespace-nowrap">계좌상세</span>`;
                 return `
-                    <div onclick="openAssetSnapshotDetailModal('${snap.periodKey}')" class="bg-gray-50 p-3.5 rounded-2xl border border-gray-200 space-y-2 text-xs cursor-pointer transition">
+                    <div onclick="openAssetSnapshotDetailModal('${snap.periodKey}', '${asset5SnapshotFilter}')" class="bg-gray-50 p-3.5 rounded-2xl border border-gray-200 space-y-2 text-xs cursor-pointer transition">
                         <div class="flex justify-between items-start gap-2">
                             <div class="space-y-0.5 min-w-0">
                                 <div class="flex items-center gap-1.5 flex-wrap">
-                                    <span class="font-bold text-sm text-gray-800">${formatHalfYearLabel(snap.periodKey)}</span>
+                                    <span class="font-bold text-sm text-gray-800">${formatSnapshotPeriodLabel(snap.periodKey)}</span>
                                     ${modeBadge}
                                 </div>
                                 <div class="text-[10px] text-gray-400">저장일 ${escHtml(snap.savedAt || '-')}</div>
                             </div>
                             <div class="text-right shrink-0">
                                 <div class="font-bold text-sm ${view.netWorth >= 0 ? 'text-gray-800' : 'text-rose-600'}">${view.netWorth.toLocaleString()}원</div>
-                                <div class="text-[10px] mt-0.5">전반기 대비 ${formatDiffHtml(diffNet)}</div>
+                                <div class="text-[10px] mt-0.5">${diffHeaderLabel} ${formatDiffHtml(diffNet)}</div>
                             </div>
                         </div>
                         <div class="grid grid-cols-2 gap-2 text-[11px] bg-white p-2 rounded-xl border border-gray-100">
@@ -1512,7 +1602,7 @@ function renderAsset5SnapshotList() {
                         </div>
                         ${snap.memo ? `<div class="text-[11px] text-gray-600 truncate">메모: ${escHtml(snap.memo)}</div>` : ''}
                         <div class="flex justify-end gap-1.5 pt-1 border-t border-gray-200" onclick="event.stopPropagation()">
-                            <button type="button" onclick="openAssetSnapshotDetailModal('${snap.periodKey}')" class="px-2.5 py-1 bg-white border border-gray-200 hover:bg-gray-100 rounded-lg font-bold text-[11px] text-gray-700">상세 보기</button>
+                            <button type="button" onclick="openAssetSnapshotDetailModal('${snap.periodKey}', '${asset5SnapshotFilter}')" class="px-2.5 py-1 bg-white border border-gray-200 hover:bg-gray-100 rounded-lg font-bold text-[11px] text-gray-700">상세 보기</button>
                             <button type="button" onclick="deleteAssetSnapshot('${snap.periodKey}')" class="px-2.5 py-1 bg-red-50 hover:bg-red-100 rounded-lg font-bold text-[11px] text-red-600">삭제</button>
                         </div>
                     </div>`;
@@ -1523,12 +1613,12 @@ function renderAsset5SnapshotList() {
 }
 
 // =========================================================
-// 현재 자산 기준 반기 결산 저장 모달
+// 현재 자산 기준 분기 결산 저장 모달
 // =========================================================
-function openSaveHalfYearSnapshotModal(defaultYear, defaultHalf) {
-    const def = (defaultYear && defaultHalf)
-        ? { year: Number(defaultYear), half: Number(defaultHalf) }
-        : getDefaultHalfYearForModal(new Date());
+function openSaveAssetSnapshotModal(defaultYear, defaultQuarter) {
+    const def = (defaultYear && defaultQuarter)
+        ? { year: Number(defaultYear), quarter: Number(defaultQuarter) }
+        : getDefaultQuarterForModal(new Date());
     const curY = todayObj.getFullYear();
     const minY = Math.min(curY - 3, def.year);
     const maxY = Math.max(curY + 1, def.year);
@@ -1538,27 +1628,29 @@ function openSaveHalfYearSnapshotModal(defaultYear, defaultHalf) {
         yearOpts += `<option value="${y}" ${y === def.year ? 'selected' : ''}>${y}년</option>`;
     }
 
-    const existing = (db.assetSnapshots || []).find(s => s.periodKey === getHalfYearPeriodKey(def.year, def.half));
+    const existing = (db.assetSnapshots || []).find(s => s.periodKey === getQuarterPeriodKey(def.year, def.quarter));
 
     openCustomModal(`
         <div class="flex justify-between items-start gap-2 border-b border-amber-100 pb-3">
-            <div>
-                <h3 class="title-font text-lg text-amber-900">반기 자산 결산 저장</h3>
-                <p class="text-xs text-gray-500 mt-0.5">전체 계좌·부채·평가액 상태를 반기 결산 스냅샷으로 고정 저장합니다.</p>
+            <div class="min-w-0 flex-1">
+                <h3 class="title-font text-lg text-amber-900">분기 자산 결산 저장</h3>
+                <p class="text-xs text-gray-500 mt-0.5">현재 계좌·부채·평가액을 분기 말 결산으로 저장합니다.</p>
             </div>
-            <button type="button" onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600">닫기</button>
+            <button type="button" onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600 shrink-0 whitespace-nowrap">닫기</button>
         </div>
 
         <div class="grid grid-cols-2 gap-2.5 text-xs">
             <div>
                 <label class="block font-bold text-gray-600 mb-1">결산 연도</label>
-                <select id="snapSaveYear" onchange="updateSaveHalfYearModalPreview()" class="w-full p-2 border border-gray-300 rounded-xl bg-white font-bold">${yearOpts}</select>
+                <select id="snapSaveYear" onchange="updateSaveAssetSnapshotPreview()" class="w-full p-2 border border-gray-300 rounded-xl bg-white font-bold">${yearOpts}</select>
             </div>
             <div>
-                <label class="block font-bold text-gray-600 mb-1">반기 구분</label>
-                <select id="snapSaveHalf" onchange="updateSaveHalfYearModalPreview()" class="w-full p-2 border border-gray-300 rounded-xl bg-white font-bold">
-                    <option value="1" ${def.half === 1 ? 'selected' : ''}>상반기 (6월 말)</option>
-                    <option value="2" ${def.half === 2 ? 'selected' : ''}>하반기 (12월 말)</option>
+                <label class="block font-bold text-gray-600 mb-1">분기 구분</label>
+                <select id="snapSaveQuarter" onchange="updateSaveAssetSnapshotPreview()" class="w-full p-2 border border-gray-300 rounded-xl bg-white font-bold">
+                    <option value="1" ${def.quarter === 1 ? 'selected' : ''}>1분기 (3월 말)</option>
+                    <option value="2" ${def.quarter === 2 ? 'selected' : ''}>2분기 (6월 말 · 상반기)</option>
+                    <option value="3" ${def.quarter === 3 ? 'selected' : ''}>3분기 (9월 말)</option>
+                    <option value="4" ${def.quarter === 4 ? 'selected' : ''}>4분기 (12월 말 · 연간)</option>
                 </select>
             </div>
         </div>
@@ -1568,23 +1660,23 @@ function openSaveHalfYearSnapshotModal(defaultYear, defaultHalf) {
 
         <div class="text-xs space-y-1">
             <label class="block font-bold text-gray-600">결산 메모 (선택)</label>
-            <input type="text" id="snapSaveMemo" value="${escHtml(existing ? (existing.memo || '') : '')}" placeholder="예: 연말 보너스 반영, 주식 평가액 갱신 완료" class="w-full p-2.5 border border-gray-300 rounded-xl text-xs">
+            <input type="text" id="snapSaveMemo" value="${escHtml(existing ? (existing.memo || '') : '')}" placeholder="예: 분기 말 평가액 갱신 및 잔액 보정 완료" class="w-full p-2.5 border border-gray-300 rounded-xl text-xs">
             <p class="text-[11px] text-gray-400">저장 전 [보유 자산 상세]에서 투자·실물 평가액 갱신과 잔액 보정을 마치면 가장 정확합니다.</p>
         </div>
 
         <div class="flex justify-end gap-2 pt-2 border-t border-gray-100">
-            <button type="button" onclick="closeCustomModal()" class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs">취소</button>
-            <button type="button" onclick="confirmSaveHalfYearSnapshot()" class="px-4 py-2 btn-yellow rounded-xl text-xs shadow-sm">결산 저장 확정</button>
+            <button type="button" onclick="closeCustomModal()" class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs whitespace-nowrap">취소</button>
+            <button type="button" onclick="confirmSaveAssetSnapshot()" class="px-4 py-2 btn-yellow rounded-xl text-xs shadow-sm whitespace-nowrap">결산 저장 확정</button>
         </div>`);
 
-    updateSaveHalfYearModalPreview();
+    updateSaveAssetSnapshotPreview();
 }
 
-function updateSaveHalfYearModalPreview() {
+function updateSaveAssetSnapshotPreview() {
     const year = Number(document.getElementById('snapSaveYear')?.value) || todayObj.getFullYear();
-    const half = Number(document.getElementById('snapSaveHalf')?.value) || 2;
-    const periodKey = getHalfYearPeriodKey(year, half);
-    const asOfDate = getHalfYearAsOfDate(year, half);
+    const quarter = Number(document.getElementById('snapSaveQuarter')?.value) || 4;
+    const periodKey = getQuarterPeriodKey(year, quarter);
+    const asOfDate = getQuarterAsOfDate(year, quarter);
     const fullSnap = computeAssetSnapshotAsOf(asOfDate, true);
     const vis = getVisibleAsset5Lists(fullSnap);
 
@@ -1593,7 +1685,7 @@ function updateSaveHalfYearModalPreview() {
     if (noticeEl) {
         if (existing) {
             noticeEl.classList.remove('hidden');
-            noticeEl.textContent = `이미 저장된 ${formatHalfYearLabel(periodKey)} 결산 기록(저장일 ${existing.savedAt || '-'})이 있습니다. 저장하면 새 데이터로 덮어씁니다.`;
+            noticeEl.textContent = `이미 저장된 ${formatSnapshotPeriodLabel(periodKey)} 결산 기록(저장일 ${existing.savedAt || '-'})이 있습니다. 저장하면 새 데이터로 덮어씁니다.`;
         } else {
             noticeEl.classList.add('hidden');
         }
@@ -1610,8 +1702,8 @@ function updateSaveHalfYearModalPreview() {
 
     const totalAccountsCnt = vis.bankItems.length + vis.debtItems.length + vis.cardDebtItems.length;
     previewEl.innerHTML = `
-        <div class="flex justify-between items-center text-[11px] text-blue-900 font-bold">
-            <span>${formatHalfYearLabel(periodKey)} 전체 합산 미리보기</span>
+        <div class="flex justify-between items-center text-[11px] text-blue-900 font-bold gap-2 flex-wrap">
+            <span>${formatSnapshotPeriodLabel(periodKey)} 전체 합산 미리보기</span>
             <span class="text-gray-500 font-normal">기준일 ${asOfDate} · 계좌 ${totalAccountsCnt}건</span>
         </div>
         <div class="grid grid-cols-3 gap-2 text-center">
@@ -1631,11 +1723,11 @@ function updateSaveHalfYearModalPreview() {
         ${groupLines ? `<div class="flex flex-wrap gap-1 pt-1">${groupLines}</div>` : ''}`;
 }
 
-function confirmSaveHalfYearSnapshot() {
+function confirmSaveAssetSnapshot() {
     const year = Number(document.getElementById('snapSaveYear')?.value) || todayObj.getFullYear();
-    const half = Number(document.getElementById('snapSaveHalf')?.value) || 2;
-    const periodKey = getHalfYearPeriodKey(year, half);
-    const asOfDate = getHalfYearAsOfDate(year, half);
+    const quarter = Number(document.getElementById('snapSaveQuarter')?.value) || 4;
+    const periodKey = getQuarterPeriodKey(year, quarter);
+    const asOfDate = getQuarterAsOfDate(year, quarter);
     const memo = (document.getElementById('snapSaveMemo')?.value || '').trim();
 
     const fullSnap = computeAssetSnapshotAsOf(asOfDate, true);
@@ -1645,7 +1737,8 @@ function confirmSaveHalfYearSnapshot() {
         id: 'SNAP_' + periodKey,
         periodKey,
         year,
-        half,
+        quarter,
+        half: quarter <= 2 ? 1 : 2,
         asOfDate,
         savedAt: formatYMD(new Date()),
         isManual: false,
@@ -1696,13 +1789,13 @@ function confirmSaveHalfYearSnapshot() {
 }
 
 // =========================================================
-// 과거 반기 수동 입력 / 수정 모달
+// 과거 분기 결산 수동 입력 / 수정 모달
 // =========================================================
-function openManualHalfYearSnapshotModal(editPeriodKey = '') {
+function openManualAssetSnapshotModal(editPeriodKey = '') {
     const existing = editPeriodKey ? (db.assetSnapshots || []).find(s => s.periodKey === editPeriodKey) : null;
     const curY = todayObj.getFullYear();
     const defYear = existing ? Number(existing.year) : (curY - 1);
-    const defHalf = existing ? Number(existing.half) : 2;
+    const defQuarter = existing ? (Number(existing.quarter) || getQuarterFromPeriodKey(existing.periodKey)) : 4;
     const defOwner = existing ? (existing.ownerScope || '전체') : '전체';
     const gt = (existing && existing.totals && existing.totals.groupTotals) || {};
     const defDebts = existing && existing.totals ? (Number(existing.totals.totalDebts) || 0) : 0;
@@ -1719,11 +1812,11 @@ function openManualHalfYearSnapshotModal(editPeriodKey = '') {
 
     openCustomModal(`
         <div class="flex justify-between items-start gap-2 border-b border-purple-100 pb-3">
-            <div>
-                <h3 class="title-font text-lg text-purple-900">${existing ? '과거 반기 결산 수정' : '과거 반기 결산 수동 입력'}</h3>
-                <p class="text-xs text-gray-500 mt-0.5">가계부 사용 이전의 6월 말·12월 말 자산 기록을 직접 추가해 장기 추이를 이어볼 수 있습니다.</p>
+            <div class="min-w-0 flex-1">
+                <h3 class="title-font text-lg text-purple-900">${existing ? '과거 결산 기록 수정' : '과거 결산 수동 입력'}</h3>
+                <p class="text-xs text-gray-500 mt-0.5">가계부 사용 이전 분기 말 자산을 직접 기록합니다.</p>
             </div>
-            <button type="button" onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600">닫기</button>
+            <button type="button" onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600 shrink-0 whitespace-nowrap">닫기</button>
         </div>
 
         <div class="grid grid-cols-3 gap-2 text-xs">
@@ -1732,10 +1825,12 @@ function openManualHalfYearSnapshotModal(editPeriodKey = '') {
                 <select id="manSnapYear" onchange="updateManualSnapshotPreview('${escEditKey}')" class="w-full p-2 border border-gray-300 rounded-xl bg-white font-bold">${yearOpts}</select>
             </div>
             <div>
-                <label class="block font-bold text-gray-600 mb-1">반기</label>
-                <select id="manSnapHalf" onchange="updateManualSnapshotPreview('${escEditKey}')" class="w-full p-2 border border-gray-300 rounded-xl bg-white font-bold">
-                    <option value="1" ${defHalf === 1 ? 'selected' : ''}>상반기 (6월 말)</option>
-                    <option value="2" ${defHalf === 2 ? 'selected' : ''}>하반기 (12월 말)</option>
+                <label class="block font-bold text-gray-600 mb-1">분기</label>
+                <select id="manSnapQuarter" onchange="updateManualSnapshotPreview('${escEditKey}')" class="w-full p-2 border border-gray-300 rounded-xl bg-white font-bold">
+                    <option value="1" ${defQuarter === 1 ? 'selected' : ''}>1분기 (3월 말)</option>
+                    <option value="2" ${defQuarter === 2 ? 'selected' : ''}>2분기 (6월 말)</option>
+                    <option value="3" ${defQuarter === 3 ? 'selected' : ''}>3분기 (9월 말)</option>
+                    <option value="4" ${defQuarter === 4 ? 'selected' : ''}>4분기 (12월 말)</option>
                 </select>
             </div>
             <div>
@@ -1780,8 +1875,8 @@ function openManualHalfYearSnapshotModal(editPeriodKey = '') {
         </div>
 
         <div class="flex justify-end gap-2 pt-2 border-t border-gray-100">
-            <button type="button" onclick="closeCustomModal()" class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs">취소</button>
-            <button type="button" onclick="confirmManualHalfYearSnapshot('${escEditKey}')" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-xl text-xs shadow-sm">${existing ? '수정 저장' : '과거 결산 저장'}</button>
+            <button type="button" onclick="closeCustomModal()" class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs whitespace-nowrap">취소</button>
+            <button type="button" onclick="confirmManualAssetSnapshot('${escEditKey}')" class="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-xl text-xs shadow-sm whitespace-nowrap">${existing ? '수정 저장' : '과거 결산 저장'}</button>
         </div>`);
 
     updateManualSnapshotPreview(editPeriodKey);
@@ -1789,15 +1884,15 @@ function openManualHalfYearSnapshotModal(editPeriodKey = '') {
 
 function updateManualSnapshotPreview(originalEditKey = '') {
     const year = Number(document.getElementById('manSnapYear')?.value) || (todayObj.getFullYear() - 1);
-    const half = Number(document.getElementById('manSnapHalf')?.value) || 2;
-    const periodKey = getHalfYearPeriodKey(year, half);
+    const quarter = Number(document.getElementById('manSnapQuarter')?.value) || 4;
+    const periodKey = getQuarterPeriodKey(year, quarter);
 
     const existing = (db.assetSnapshots || []).find(s => s.periodKey === periodKey);
     const noticeEl = document.getElementById('manSnapOverwriteNotice');
     if (noticeEl) {
         if (existing && periodKey !== originalEditKey) {
             noticeEl.classList.remove('hidden');
-            noticeEl.textContent = `이미 ${formatHalfYearLabel(periodKey)} 결산이 존재합니다. 저장 시 기존 기록을 덮어씁니다.`;
+            noticeEl.textContent = `이미 ${formatSnapshotPeriodLabel(periodKey)} 결산이 존재합니다. 저장 시 기존 기록을 덮어씁니다.`;
         } else {
             noticeEl.classList.add('hidden');
         }
@@ -1819,9 +1914,9 @@ function updateManualSnapshotPreview(originalEditKey = '') {
     }
 }
 
-function confirmManualHalfYearSnapshot(originalEditKey = '') {
+function confirmManualAssetSnapshot(originalEditKey = '') {
     const year = Number(document.getElementById('manSnapYear')?.value);
-    const half = Number(document.getElementById('manSnapHalf')?.value) || 2;
+    const quarter = Number(document.getElementById('manSnapQuarter')?.value) || 4;
     const ownerScope = document.getElementById('manSnapOwner')?.value || '전체';
     const memo = (document.getElementById('manSnapMemo')?.value || '').trim();
     if (!year) return alert('결산 연도를 선택해 주세요.');
@@ -1838,13 +1933,14 @@ function confirmManualHalfYearSnapshot(originalEditKey = '') {
         if (!confirm('총 자산과 총 부채가 모두 0원입니다. 이대로 저장하시겠습니까?')) return;
     }
 
-    const periodKey = getHalfYearPeriodKey(year, half);
+    const periodKey = getQuarterPeriodKey(year, quarter);
     const record = {
         id: 'SNAP_' + periodKey,
         periodKey,
         year,
-        half,
-        asOfDate: getHalfYearAsOfDate(year, half),
+        quarter,
+        half: quarter <= 2 ? 1 : 2,
+        asOfDate: getQuarterAsOfDate(year, quarter),
         savedAt: formatYMD(new Date()),
         isManual: true,
         ownerScope,
@@ -1870,11 +1966,19 @@ function confirmManualHalfYearSnapshot(originalEditKey = '') {
     saveDb();
 }
 
+// 이전 함수명 호환 별칭
+function openSaveHalfYearSnapshotModal(y, h) {
+    openSaveAssetSnapshotModal(y, h === 1 ? 2 : (h === 2 ? 4 : undefined));
+}
+function openManualHalfYearSnapshotModal(key) {
+    openManualAssetSnapshotModal(key);
+}
+
 // =========================================================
-// 반기 결산 상세 팝업 & 삭제
+// 결산 상세 팝업 & 삭제
 // =========================================================
-function openAssetSnapshotDetailModal(periodKey) {
-    const { visibleRows } = getVisibleSnapshotsForCurrentUser();
+function openAssetSnapshotDetailModal(periodKey, cadence = 'quarter') {
+    const { visibleRows } = getVisibleSnapshotsForCurrentUser(cadence);
     const row = visibleRows.find(r => r.snap.periodKey === periodKey);
     const rawSnap = row ? row.snap : (db.assetSnapshots || []).find(s => s.periodKey === periodKey);
     if (!rawSnap) return;
@@ -1882,14 +1986,16 @@ function openAssetSnapshotDetailModal(periodKey) {
     const view = row ? row.view : getEffectiveSnapshotView(rawSnap);
     const diffNet = row ? row.diffNet : null;
     const prevKey = row ? row.prevKey : '';
+    const prevShort = prevKey ? formatSnapshotShortLabel(prevKey, cadence) : '';
 
+    const diffLabelTxt = cadence === 'year' ? '전년 말 대비' : (cadence === 'half' ? '전반기 대비' : '전분기 대비');
     const diffLine = diffNet === null
         ? '최초 결산 기록'
         : (diffNet > 0
-            ? `<span class="text-blue-600 font-bold">${formatHalfYearShortLabel(prevKey)} 대비 +${diffNet.toLocaleString()}원 증가</span>`
+            ? `<span class="text-blue-600 font-bold">${prevShort} 대비 +${diffNet.toLocaleString()}원 증가</span>`
             : (diffNet < 0
-                ? `<span class="text-rose-500 font-bold">${formatHalfYearShortLabel(prevKey)} 대비 ${diffNet.toLocaleString()}원 감소</span>`
-                : `<span class="text-gray-500">${formatHalfYearShortLabel(prevKey)} 대비 변동 없음</span>`));
+                ? `<span class="text-rose-500 font-bold">${prevShort} 대비 ${diffNet.toLocaleString()}원 감소</span>`
+                : `<span class="text-gray-500">${prevShort} 대비 변동 없음</span>`));
 
     const sumPos = Object.values(view.groupTotals).reduce((s, v) => s + v, 0);
     const groupBarsHtml = ASSET_GROUP_ORDER
@@ -1911,7 +2017,7 @@ function openAssetSnapshotDetailModal(periodKey) {
     if (rawSnap.isManual) {
         detailAccountsHtml = `
             <div class="bg-purple-50/60 border border-purple-200 rounded-2xl p-3 text-xs text-purple-900">
-                <b>과거 반기 수동 입력 기록</b>입니다. (기준 범위: ${escHtml(rawSnap.ownerScope || '전체')})<br>
+                <b>과거 결산 수동 입력 기록</b>입니다. (기준 범위: ${escHtml(rawSnap.ownerScope || '전체')})<br>
                 <span class="text-[11px] text-gray-500">아래 [내용 수정] 버튼으로 자산 그룹별 금액이나 부채 합계를 수정할 수 있습니다.</span>
             </div>`;
     } else {
@@ -1973,20 +2079,21 @@ function openAssetSnapshotDetailModal(periodKey) {
             </div>`;
     }
 
+    const qNum = Number(rawSnap.quarter) || getQuarterFromPeriodKey(rawSnap.periodKey);
     const editActionBtn = rawSnap.isManual
-        ? `<button type="button" onclick="openManualHalfYearSnapshotModal('${rawSnap.periodKey}')" class="px-3.5 py-2 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-xl text-xs shadow-sm">내용 수정</button>`
-        : `<button type="button" onclick="openSaveHalfYearSnapshotModal(${rawSnap.year}, ${rawSnap.half})" class="px-3.5 py-2 btn-yellow rounded-xl text-xs shadow-sm">현재 기준으로 재저장</button>`;
+        ? `<button type="button" onclick="openManualAssetSnapshotModal('${rawSnap.periodKey}')" class="px-3.5 py-2 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-xl text-xs shadow-sm whitespace-nowrap">내용 수정</button>`
+        : `<button type="button" onclick="openSaveAssetSnapshotModal(${rawSnap.year}, ${qNum})" class="px-3.5 py-2 btn-yellow rounded-xl text-xs shadow-sm whitespace-nowrap">현재 기준으로 재저장</button>`;
 
     openCustomModal(`
         <div class="flex justify-between items-start gap-2 border-b border-amber-100 pb-3">
-            <div>
+            <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-1.5 flex-wrap">
-                    <h3 class="title-font text-xl text-amber-900">${formatHalfYearLabel(rawSnap.periodKey)}</h3>
-                    <span class="text-[10px] px-1.5 py-0.5 rounded ${rawSnap.isManual ? 'bg-purple-50 text-purple-700' : 'bg-blue-50 text-blue-700'} font-bold">${rawSnap.isManual ? '수동 입력' : '계좌 상세 보관'}</span>
+                    <h3 class="title-font text-xl text-amber-900">${formatSnapshotPeriodLabel(rawSnap.periodKey)}</h3>
+                    <span class="text-[10px] px-1.5 py-0.5 rounded ${rawSnap.isManual ? 'bg-purple-50 text-purple-700' : 'bg-blue-50 text-blue-700'} font-bold whitespace-nowrap">${rawSnap.isManual ? '수동 입력' : '계좌 상세 보관'}</span>
                 </div>
                 <div class="text-[11px] text-gray-500 mt-0.5">저장일 ${escHtml(rawSnap.savedAt || '-')} · ${escHtml(view.ownerScope)} 기준</div>
             </div>
-            <button type="button" onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600">닫기</button>
+            <button type="button" onclick="closeCustomModal()" class="text-xs px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg font-bold text-gray-600 shrink-0 whitespace-nowrap">닫기</button>
         </div>
 
         <div class="bg-amber-50/60 p-3.5 rounded-2xl border border-amber-200 space-y-2 text-xs">
@@ -2005,7 +2112,7 @@ function openAssetSnapshotDetailModal(periodKey) {
                 </div>
             </div>
             <div class="flex justify-between items-center text-[11px] pt-1 border-t border-amber-200">
-                <span class="text-gray-500">직전 반기 대비</span>
+                <span class="text-gray-500">${diffLabelTxt}</span>
                 <span>${diffLine}</span>
             </div>
             ${rawSnap.memo ? `<div class="text-[11px] text-amber-900 bg-white/80 px-2.5 py-1.5 rounded-lg border border-amber-100">메모: ${escHtml(rawSnap.memo)}</div>` : ''}
@@ -2019,10 +2126,10 @@ function openAssetSnapshotDetailModal(periodKey) {
         ${detailAccountsHtml}
 
         <div class="flex justify-between items-center gap-2 pt-2 border-t border-gray-100">
-            <button type="button" onclick="deleteAssetSnapshot('${rawSnap.periodKey}', true)" class="px-3.5 py-2 bg-red-50 hover:bg-red-100 text-red-600 font-bold rounded-xl text-xs">결산 삭제</button>
+            <button type="button" onclick="deleteAssetSnapshot('${rawSnap.periodKey}', true)" class="px-3.5 py-2 bg-red-50 hover:bg-red-100 text-red-600 font-bold rounded-xl text-xs whitespace-nowrap">결산 삭제</button>
             <div class="flex gap-2">
                 ${editActionBtn}
-                <button type="button" onclick="closeCustomModal()" class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs">닫기</button>
+                <button type="button" onclick="closeCustomModal()" class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-xs shrink-0 whitespace-nowrap">닫기</button>
             </div>
         </div>`);
 }
@@ -2030,8 +2137,126 @@ function openAssetSnapshotDetailModal(periodKey) {
 function deleteAssetSnapshot(periodKey, fromModal = false) {
     const snap = (db.assetSnapshots || []).find(s => s.periodKey === periodKey);
     if (!snap) return;
-    if (!confirm(`${formatHalfYearLabel(periodKey)} 결산 기록을 삭제하시겠습니까?\n(현재 자산 잔액이나 거래 내역에는 영향을 주지 않습니다.)`)) return;
+    if (!confirm(`${formatSnapshotPeriodLabel(periodKey)} 결산 기록을 삭제하시겠습니까?\n(현재 자산 잔액이나 거래 내역에는 영향을 주지 않습니다.)`)) return;
     db.assetSnapshots = (db.assetSnapshots || []).filter(s => s.periodKey !== periodKey);
     if (fromModal) closeCustomModal();
     saveDb();
+}
+
+// =========================================================
+// 자산 결산 전체 원본 엑셀 다운로드 (.xlsx — 결산_요약 + 계좌별_상세)
+// =========================================================
+function exportAssetSnapshotsExcel() {
+    if (typeof XLSX === 'undefined') {
+        return alert('엑셀 변환 라이브러리를 불러오지 못했습니다. 인터넷 연결 상태를 확인해 주세요.');
+    }
+    const allSorted = getSortedAssetSnapshots();
+    if (allSorted.length === 0) {
+        return alert('내보낼 자산 결산 기록이 없습니다. 먼저 결산을 저장하거나 과거 결산을 입력해 주세요.');
+    }
+
+    const summaryRows = [];
+    const detailRows = [];
+    let prevNet = null;
+
+    allSorted.forEach(snap => {
+        const view = getEffectiveSnapshotView(snap, true);
+        const q = Number(snap.quarter) || getQuarterFromPeriodKey(snap.periodKey);
+        const periodLabel = formatSnapshotPeriodLabel(snap.periodKey);
+        const diffNet = (prevNet === null) ? '' : (view.netWorth - prevNet);
+        prevNet = view.netWorth;
+
+        summaryRows.push({
+            '결산시점': periodLabel,
+            '기준일': snap.asOfDate || getQuarterAsOfDate(snap.year, q),
+            '연도': Number(snap.year) || Number(String(snap.periodKey || '').split('-')[0]) || '',
+            '분기': `${q}분기`,
+            '입력방식': snap.isManual ? '수동입력' : '계좌상세',
+            '기준범위': snap.isManual ? (snap.ownerScope || '전체') : '전체',
+            '총자산': view.totalAssets,
+            '총부채': view.totalDebts,
+            '순자산': view.netWorth,
+            '직전결산대비(순자산)': diffNet,
+            '입출금·현금': view.groupTotals.cash || 0,
+            '선불·상품권': view.groupTotals.voucher || 0,
+            '예·적금': view.groupTotals.saving || 0,
+            '투자': view.groupTotals.invest || 0,
+            '실물자산': view.groupTotals.real || 0,
+            '메모': snap.memo || '',
+            '저장일': snap.savedAt || ''
+        });
+
+        if (!snap.isManual) {
+            (snap.bankItems || []).forEach(b => {
+                detailRows.push({
+                    '결산시점': periodLabel,
+                    '기준일': snap.asOfDate || '',
+                    '소유자': b.owner || '',
+                    '구분': '보유자산',
+                    '종류': b.isMinusSurplus ? '마이너스통장(예치)' : (b.type || ''),
+                    '자산명': b.name || '',
+                    '원금·취득가': Number(b.costBasis) || 0,
+                    '평가손익': Number(b.valOffset) || 0,
+                    '결산금액': Number(b.currentVal) || 0,
+                    '비고': ''
+                });
+            });
+            (snap.debtItems || []).forEach(d => {
+                detailRows.push({
+                    '결산시점': periodLabel,
+                    '기준일': snap.asOfDate || '',
+                    '소유자': d.owner || '',
+                    '구분': '부채',
+                    '종류': d.type || '',
+                    '자산명': d.name || '',
+                    '원금·취득가': '',
+                    '평가손익': '',
+                    '결산금액': Number(d.balance) || 0,
+                    '비고': ''
+                });
+            });
+            (snap.cardDebtItems || []).forEach(c => {
+                const unpaid = Number(c.unpaid) || 0;
+                if (unpaid <= 0) return;
+                const inst = Number(c.instRemain) || 0;
+                const lump = Number(c.lumpSumUnpaid) || 0;
+                detailRows.push({
+                    '결산시점': periodLabel,
+                    '기준일': snap.asOfDate || '',
+                    '소유자': c.owner || '',
+                    '구분': '신용카드 미결제',
+                    '종류': '신용카드',
+                    '자산명': c.name || '',
+                    '원금·취득가': '',
+                    '평가손익': '',
+                    '결산금액': unpaid,
+                    '비고': inst > 0 ? `일시불 ${lump.toLocaleString()}원 / 할부 ${inst.toLocaleString()}원` : '일시불'
+                });
+            });
+        }
+    });
+
+    const wb = XLSX.utils.book_new();
+    const ws1 = XLSX.utils.json_to_sheet(summaryRows);
+    ws1['!cols'] = [
+        { wch: 22 }, { wch: 12 }, { wch: 7 }, { wch: 7 }, { wch: 10 }, { wch: 10 },
+        { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 18 },
+        { wch: 14 }, { wch: 13 }, { wch: 14 }, { wch: 14 }, { wch: 14 },
+        { wch: 24 }, { wch: 12 }
+    ];
+
+    const ws2 = XLSX.utils.json_to_sheet(
+        detailRows.length > 0
+            ? detailRows
+            : [{ '안내': '계좌상세로 저장된 결산 기록이 없습니다. (수동 입력 결산은 결산_요약 시트에 포함됩니다.)' }]
+    );
+    ws2['!cols'] = detailRows.length > 0
+        ? [{ wch: 22 }, { wch: 12 }, { wch: 10 }, { wch: 14 }, { wch: 18 }, { wch: 20 }, { wch: 15 }, { wch: 14 }, { wch: 15 }, { wch: 28 }]
+        : [{ wch: 68 }];
+
+    XLSX.utils.book_append_sheet(wb, ws1, '결산_요약');
+    XLSX.utils.book_append_sheet(wb, ws2, '계좌별_상세');
+
+    const todayStr = formatYMD(new Date());
+    XLSX.writeFile(wb, `${db.config.appTitle}_자산결산_${todayStr}.xlsx`);
 }
