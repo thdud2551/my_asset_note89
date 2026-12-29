@@ -4,6 +4,7 @@
 let asset5TrendMode = '6m'; // '6m' | 'year' | 'snapshot'
 let asset5TrendSubMode = 'quarter'; // 'quarter' | 'half' | 'year'
 let asset5SnapshotFilter = 'quarter'; // 'quarter' | 'half' | 'year'
+let asset5SnapshotShowAll = false;
 let asset5ExpandedBank = {}; // key: 'cash' | 'voucher' | 'saving' | 'invest' | 'real'
 let asset5ExpandedDebt = {}; // key: 'loan' | 'card' | 'installment'
 
@@ -405,7 +406,13 @@ function updateAsset5SnapshotFilterButtons() {
 
 function setAsset5SnapshotFilter(cadence) {
     asset5SnapshotFilter = cadence;
+    asset5SnapshotShowAll = false;
     updateAsset5SnapshotFilterButtons();
+    renderAsset5SnapshotList();
+}
+
+function toggleAsset5SnapshotShowAll() {
+    asset5SnapshotShowAll = !asset5SnapshotShowAll;
     renderAsset5SnapshotList();
 }
 
@@ -1538,8 +1545,13 @@ function renderAsset5SnapshotList() {
         return;
     }
 
-    // 최신 결산이 위로 오도록 역순 표시 (증감은 시간순 직전 기록 기준)
-    const displayRows = [...visibleRows].reverse();
+    // 최신 결산이 위로 오도록 역순 표시 (증감은 시간순 직전 기록 기준 · 기본 최근 4건)
+    const SNAPSHOT_DEFAULT_LIMIT = 4;
+    const allDisplayRows = [...visibleRows].reverse();
+    const hiddenOldCount = Math.max(0, allDisplayRows.length - SNAPSHOT_DEFAULT_LIMIT);
+    const displayRows = (asset5SnapshotShowAll || hiddenOldCount === 0)
+        ? allDisplayRows
+        : allDisplayRows.slice(0, SNAPSHOT_DEFAULT_LIMIT);
 
     const formatDiffTableHtml = (diffNet, diffPct) => {
         if (diffNet === null) return `<span class="text-gray-400">최초 기록</span>`;
@@ -1578,12 +1590,12 @@ function renderAsset5SnapshotList() {
                 </colgroup>
                 <thead class="bg-gray-50 text-gray-500 border-b border-gray-200">
                     <tr>
-                        <th class="py-2.5 px-3 whitespace-nowrap">결산 시점</th>
-                        <th class="py-2.5 px-2.5 text-right whitespace-nowrap">총 자산</th>
-                        <th class="py-2.5 px-2.5 text-right whitespace-nowrap">총 부채</th>
-                        <th class="py-2.5 px-2.5 text-right whitespace-nowrap">순자산</th>
-                        <th class="py-2.5 pl-2 pr-4 text-right whitespace-nowrap">${diffHeaderLabel}</th>
-                        <th class="py-2.5 pl-4 pr-3 border-l border-gray-100 whitespace-nowrap">메모</th>
+                        <th class="py-2.5 px-3 text-center whitespace-nowrap">결산 시점</th>
+                        <th class="py-2.5 px-2.5 text-center whitespace-nowrap">총 자산</th>
+                        <th class="py-2.5 px-2.5 text-center whitespace-nowrap">총 부채</th>
+                        <th class="py-2.5 px-2.5 text-center whitespace-nowrap">순자산</th>
+                        <th class="py-2.5 px-2.5 text-center whitespace-nowrap">${diffHeaderLabel}</th>
+                        <th class="py-2.5 px-3 border-l border-gray-100 text-center whitespace-nowrap">메모</th>
                         <th class="py-2.5 px-2 text-center whitespace-nowrap">관리</th>
                     </tr>
                 </thead>
@@ -1640,7 +1652,13 @@ function renderAsset5SnapshotList() {
             }).join('')}
         </div>`;
 
-    listEl.innerHTML = noticeHtml + pcTableHtml + mobileCardsHtml;
+    const moreBtnHtml = hiddenOldCount > 0
+        ? `<button type="button" onclick="toggleAsset5SnapshotShowAll()" class="w-full py-2 mt-2.5 bg-gray-50 hover:bg-amber-50 border border-gray-200 hover:border-amber-200 text-gray-600 hover:text-amber-900 rounded-xl text-xs font-bold transition">
+               ${asset5SnapshotShowAll ? `최근 ${SNAPSHOT_DEFAULT_LIMIT}건만 보기 ▲` : `이전 결산 기록 ${hiddenOldCount}건 더 보기 ▼`}
+           </button>`
+        : '';
+
+    listEl.innerHTML = noticeHtml + pcTableHtml + mobileCardsHtml + moreBtnHtml;
 }
 
 // =========================================================
