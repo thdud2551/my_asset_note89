@@ -1534,16 +1534,25 @@ function renderAsset5SnapshotList() {
 
     const pcTableHtml = `
         <div class="hidden md:block rounded-2xl border border-gray-200 overflow-x-auto">
-            <table class="w-full text-left border-collapse text-xs">
+            <table class="w-full min-w-[880px] table-fixed text-left border-collapse text-xs">
+                <colgroup>
+                    <col class="w-[17.5%]">
+                    <col class="w-[12.5%]">
+                    <col class="w-[12.5%]">
+                    <col class="w-[12.5%]">
+                    <col class="w-[14.5%]">
+                    <col class="w-[19%]">
+                    <col class="w-[11.5%]">
+                </colgroup>
                 <thead class="bg-gray-50 text-gray-500 border-b border-gray-200">
                     <tr>
                         <th class="py-2.5 px-3 whitespace-nowrap">결산 시점</th>
                         <th class="py-2.5 px-3 text-right whitespace-nowrap">총 자산</th>
                         <th class="py-2.5 px-3 text-right whitespace-nowrap">총 부채</th>
                         <th class="py-2.5 px-3 text-right whitespace-nowrap">순자산</th>
-                        <th class="py-2.5 px-3 text-right whitespace-nowrap">${diffHeaderLabel}</th>
-                        <th class="py-2.5 px-3 whitespace-nowrap">메모</th>
-                        <th class="py-2.5 px-3 text-center whitespace-nowrap">관리</th>
+                        <th class="py-2.5 pl-2 pr-6 text-right whitespace-nowrap">${diffHeaderLabel}</th>
+                        <th class="py-2.5 pl-6 pr-3 border-l border-gray-100 whitespace-nowrap">메모</th>
+                        <th class="py-2.5 px-2 text-center whitespace-nowrap">관리</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-gray-100 bg-white">
@@ -1557,11 +1566,11 @@ function renderAsset5SnapshotList() {
                                 <td class="py-2.5 px-3 text-right font-bold text-blue-600 whitespace-nowrap">${view.totalAssets.toLocaleString()}원</td>
                                 <td class="py-2.5 px-3 text-right font-bold text-rose-500 whitespace-nowrap">${view.totalDebts.toLocaleString()}원</td>
                                 <td class="py-2.5 px-3 text-right font-bold whitespace-nowrap ${view.netWorth >= 0 ? 'text-gray-800' : 'text-rose-600'}">${view.netWorth.toLocaleString()}원</td>
-                                <td class="py-2.5 px-3 text-right whitespace-nowrap">${formatDiffHtml(diffNet)}</td>
-                                <td class="py-2.5 px-3 max-w-[200px]">
+                                <td class="py-2.5 pl-2 pr-6 text-right whitespace-nowrap">${formatDiffHtml(diffNet)}</td>
+                                <td class="py-2.5 pl-6 pr-3 border-l border-gray-100">
                                     ${snap.memo ? `<div class="text-[11px] text-gray-600 truncate" title="${escHtml(snap.memo)}">${escHtml(snap.memo)}</div>` : `<span class="text-[11px] text-gray-300">-</span>`}
                                 </td>
-                                <td class="py-2.5 px-3 text-center whitespace-nowrap space-x-1" onclick="event.stopPropagation()">
+                                <td class="py-2.5 px-2 text-center whitespace-nowrap space-x-1" onclick="event.stopPropagation()">
                                     <button type="button" onclick="openAssetSnapshotDetailModal('${snap.periodKey}', '${asset5SnapshotFilter}')" class="px-2 py-0.5 bg-gray-100 hover:bg-gray-200 rounded text-gray-700 font-bold">상세</button>
                                     <button type="button" onclick="deleteAssetSnapshot('${snap.periodKey}')" class="px-2 py-0.5 bg-red-50 hover:bg-red-100 rounded text-red-600 font-bold">삭제</button>
                                 </td>
