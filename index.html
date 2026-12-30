@@ -2,7 +2,7 @@
 <html lang="ko" data-theme="pastel">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
   <title>나만의 자산노트</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
@@ -34,6 +34,10 @@
     html[data-theme="dark"] .sub-tab-btn:not(.sub-tab-active):hover {
       background-color: #2D333F !important;
       color: #F3F4F6 !important;
+    }
+    /* 모바일 더블탭 화면 확대 방지 (스크롤·스와이프 정상 유지) */
+    html, body, button, a, input, select, textarea, label, [onclick] {
+      touch-action: manipulation;
     }
   </style>
 </head>
