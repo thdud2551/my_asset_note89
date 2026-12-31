@@ -39,6 +39,13 @@
     html, body, button, a, input, select, textarea, label, [onclick] {
       touch-action: manipulation;
     }
+    /* 날짜·연월 입력칸 전체 클릭 가능 표시 */
+    input[type="date"],
+    input[type="month"],
+    input[type="date"]::-webkit-calendar-picker-indicator,
+    input[type="month"]::-webkit-calendar-picker-indicator {
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>

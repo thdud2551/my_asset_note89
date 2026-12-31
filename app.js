@@ -5011,6 +5011,21 @@ document.addEventListener('focusin', (e) => {
     }
 });
 
+// 날짜·연월 입력칸은 달력 아이콘뿐 아니라 입력칸 아무 곳이나 눌러도 달력 상자 열기
+document.addEventListener('click', (e) => {
+    const el = e.target;
+    if (!el || el.tagName !== 'INPUT') return;
+    if (el.type !== 'date' && el.type !== 'month') return;
+    if (el.disabled || el.readOnly) return;
+    if (typeof el.showPicker === 'function') {
+        try {
+            el.showPicker();
+        } catch (err) {
+            // 이미 열려 있거나 브라우저 정책상 제한되는 경우 기본 동작 유지
+        }
+    }
+});
+
 window.addEventListener('DOMContentLoaded', () => {
     initDropdowns();
     renderAll();
