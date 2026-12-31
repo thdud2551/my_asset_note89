@@ -1895,13 +1895,23 @@ function buildAtMasterDetailHtml(at, nowYM) {
 
     if (preInfo) {
         const preDayLabel = preInfo.day === 31 ? '말일' : `${preInfo.day}일`;
+        const showPreTargetRow = preInfo.targetId !== resolveToAssetId(at.method);
         paymentRows.push(`
             <div class="flex justify-between items-start gap-2 pt-1.5 border-t border-gray-100">
-                <span class="text-blue-700 font-bold shrink-0">사전이체</span>
-                <div class="text-right">
-                    <div class="font-bold text-blue-800">${getAtAssetLabelHtml(preInfo.fromId)} → ${getAtAssetLabelHtml(preInfo.targetId)}</div>
-                    <div class="text-[10px] text-gray-500 mt-0.5">매월 ${preDayLabel} (지정일 고정)</div>
-                </div>
+                <span class="text-blue-700 font-bold shrink-0">사전이체 출금</span>
+                <span class="font-bold text-blue-800 text-right">${getAtAssetLabelHtml(preInfo.fromId)}</span>
+            </div>`);
+        if (showPreTargetRow) {
+            paymentRows.push(`
+                <div class="flex justify-between items-start gap-2">
+                    <span class="text-blue-700 font-bold shrink-0">사전이체 입금</span>
+                    <span class="font-bold text-blue-800 text-right">${getAtAssetLabelHtml(preInfo.targetId)}</span>
+                </div>`);
+        }
+        paymentRows.push(`
+            <div class="flex justify-between items-center gap-2">
+                <span class="text-gray-500 shrink-0">사전이체일</span>
+                <span class="font-bold text-gray-800 text-right">매월 ${preDayLabel} <span class="text-[10px] text-gray-400 font-normal">(지정일 고정)</span></span>
             </div>`);
     }
 
