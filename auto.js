@@ -1,5 +1,5 @@
 // =========================================================
-// [3. 정기 지출] 전용 모듈 (사전이체 미니팝업 · 이체완료 X/Y건 배지 · 올림이체 · 통합검색 · 비고 · 할부 월분할 · 해지 자산 관리)
+// [3. 정기 지출] 전용 모듈 (사전이체 미니팝업 · 이체완료 X/Y건 배지 · 올림이체 · 통합검색 · 비고 · 할부 월분할 · 해지 자산 관리 · 정기항목 아코디언 상세보기)
 // =========================================================
 let atYear = todayObj.getFullYear();
 let atMonth = todayObj.getMonth() + 1;
@@ -8,6 +8,7 @@ let atFormOpen = false;
 let atPendingExpandedUsers = {};
 let atAppliedExpandedUsers = {};
 let atMasterExpandedUsers = {};
+let atMasterExpandedDetailIds = new Set();
 let atSelectedPendingIds = new Set();
 let atExecDrafts = {}; // key: `${ym}_${atId}` -> { date, preTransferDate, amountStr, instMonths }
 let atSelectedMonths = [];
@@ -196,7 +197,8 @@ function isAutoItemDueInMonth(at, year, month) {
     if (at.startYM && ym < at.startYM) return false;
     if (at.endYM && ym > at.endYM) return false;
     if (at.cycleType === 'specific') {
-        return Array.isArray(at.months) && at.months.includes(month);
+        const monthsArr = Array.isArray(at.months) ? at.months : (Array.isArray(at.specificMonths) ? at.specificMonths : []);
+        return monthsArr.includes(month);
     }
     return true;
 }
@@ -375,6 +377,7 @@ function jumpToAutoTransferMonth(year, month) {
 
 function setAtMasterFilter(filter) {
     atMasterFilter = filter;
+    atMasterExpandedDetailIds.clear();
     ['all', 'active', 'paused', 'ended'].forEach(f => {
         const el = document.getElementById('atFilter-' + f);
         if (!el) return;
@@ -464,6 +467,16 @@ function isAtUsingClosedAsset(at) {
     if ((b === 'transfer' || b === 'voucher') && isAssetClosed(at.targetAsset)) return true;
     if (at.usePreTransfer && isAssetClosed(at.preTransferFrom)) return true;
     return false;
+}
+
+function getAtClosedAssetNames(at) {
+    if (!at || typeof isAssetClosed !== 'function') return [];
+    const list = [];
+    const b = getTypeBehavior(at.type);
+    if (isAssetClosed(at.method)) list.push(getAssetLabel(at.method));
+    if ((b === 'transfer' || b === 'voucher') && isAssetClosed(at.targetAsset)) list.push(getAssetLabel(at.targetAsset));
+    if (at.usePreTransfer && isAssetClosed(at.preTransferFrom)) list.push(getAssetLabel(at.preTransferFrom));
+    return Array.from(new Set(list));
 }
 
 function matchesAtExecKeyword(at, keyword) {
@@ -1261,7 +1274,7 @@ function cancelAutoTransferApply(txId) {
 }
 
 // =========================================================
-// 정기 항목 등록 · 수정 · 검색 관리 (복제 버튼 제거)
+// 정기 항목 등록 · 수정 · 검색 관리 + 항목 클릭 아코디언 상세 보기
 // =========================================================
 function openAtFormFromHeader() {
     const secBody = document.getElementById('atMasterSectionBody');
@@ -1689,7 +1702,7 @@ function startEditAt(id) {
     toggleAtPreTransferFields(hasPre);
 
     document.getElementById('atCycleType').value = at.cycleType || 'monthly';
-    atSelectedMonths = Array.isArray(at.months) ? [...at.months] : [];
+    atSelectedMonths = Array.isArray(at.months) ? [...at.months] : (Array.isArray(at.specificMonths) ? [...at.specificMonths] : []);
     onAtCycleTypeChange();
     document.getElementById('atDayOfMonth').value = at.dayOfMonth || 25;
     document.getElementById('atShiftBusinessDay').checked = !!at.shiftBusinessDay;
@@ -1752,6 +1765,7 @@ function deleteAt(id) {
     if (confirm(`'${at.name}' 정기 항목을 삭제하시겠습니까?\n(이미 가계부에 반영된 과거 내역은 삭제되지 않고 유지됩니다.)`)) {
         db.autoTransfers = db.autoTransfers.filter(a => a.id !== id);
         atSelectedPendingIds.delete(id);
+        atMasterExpandedDetailIds.delete(id);
         clearAtDraftsForItem(id);
         saveDb();
     }
@@ -1794,6 +1808,188 @@ function toggleAllAtMasterUserGroups() {
     renderAtMasterList();
 }
 
+// 개별 정기 항목 상세 아코디언 토글 (기본: 한 번에 1개 항목만 펼침)
+function toggleAtMasterItemDetail(atId) {
+    if (atMasterExpandedDetailIds.has(atId)) {
+        atMasterExpandedDetailIds.delete(atId);
+    } else {
+        atMasterExpandedDetailIds.clear();
+        atMasterExpandedDetailIds.add(atId);
+    }
+    renderAtMasterList();
+}
+
+// 특정 사용자 그룹 내 모든 정기 항목 상세 일괄 펼치기/접기
+function toggleAllAtMasterDetailsInOwner(owner) {
+    const { list } = getFilteredAtMasterList();
+    const ownerItems = list.filter(at => (at.user || '미지정') === owner);
+    if (ownerItems.length === 0) return;
+    const allOpen = ownerItems.every(at => atMasterExpandedDetailIds.has(at.id));
+    ownerItems.forEach(at => {
+        if (allOpen) atMasterExpandedDetailIds.delete(at.id);
+        else atMasterExpandedDetailIds.add(at.id);
+    });
+    renderAtMasterList();
+}
+
+// 읽기 전용 아코디언 상세 보기 HTML 생성 (미입력 · 미체크 항목 자동 숨김)
+function buildAtMasterDetailHtml(at, nowYM) {
+    const isEnded = !!(at.endYM && at.endYM < nowYM);
+    const isPaused = (at.active === false);
+    const b = getTypeBehavior(at.type);
+    const isTr = (b === 'transfer' || b === 'voucher');
+    const isExp = (b === 'expense');
+    const mAsset = findAsset(at.method);
+    const isCredit = isExp && mAsset && mAsset.type === '신용카드';
+    const instMonths = isCredit ? (Number(at.installmentMonths) || 1) : 1;
+    const preInfo = getPreTransferInfoForAt(at);
+    const closedNames = (!isPaused && !isEnded) ? getAtClosedAssetNames(at) : [];
+
+    const behaviorMeta = (typeof BEHAVIOR_LABELS !== 'undefined' && BEHAVIOR_LABELS[b]) ? BEHAVIOR_LABELS[b] : null;
+    const statusText = isEnded ? '종료됨' : (isPaused ? '일시중지' : '사용 중');
+    const statusCls = isEnded
+        ? 'bg-gray-200 text-gray-600'
+        : (isPaused ? 'bg-amber-100 text-amber-800' : 'bg-green-100 text-green-800');
+
+    const dayLabel = Number(at.dayOfMonth) === 31 ? '말일 (31일)' : `${Number(at.dayOfMonth) || 1}일`;
+    const monthsArr = Array.isArray(at.months) ? at.months : (Array.isArray(at.specificMonths) ? at.specificMonths : []);
+    const cycleDetailText = at.cycleType === 'specific'
+        ? `특정 월 (${monthsArr.length ? monthsArr.map(m => `${m}월`).join(', ') : '미선택'})`
+        : '매월 반복';
+    const periodText = `${at.startYM || '미지정'} ~ ${at.endYM || '무기한'}`;
+
+    const amountDetailHtml = at.amountType === 'variable'
+        ? `<span class="font-bold text-purple-700">변동 금액형</span> <span class="text-gray-500">(전년 동월 참조 · 미존재 시 전월 참고)</span>`
+        : `<span class="font-bold text-gray-800">${Number(at.amount || 0).toLocaleString()}원</span> <span class="text-gray-500">(고정 금액형)</span>`;
+
+    // 결제 · 출금 설정 항목 구성
+    const paymentRows = [];
+    if (isTr) {
+        paymentRows.push(`
+            <div class="flex justify-between items-start gap-2">
+                <span class="text-gray-500 shrink-0">출금 계좌</span>
+                <span class="font-bold text-gray-800 text-right">${getAtAssetLabelHtml(at.method)}</span>
+            </div>
+            <div class="flex justify-between items-start gap-2">
+                <span class="text-gray-500 shrink-0">입금 자산</span>
+                <span class="font-bold text-gray-800 text-right">${getAtAssetLabelHtml(at.targetAsset)}</span>
+            </div>`);
+    } else {
+        paymentRows.push(`
+            <div class="flex justify-between items-start gap-2">
+                <span class="text-gray-500 shrink-0">${isExp ? '결제수단' : '입금 계좌'}</span>
+                <span class="font-bold text-gray-800 text-right">${getAtAssetLabelHtml(at.method)}</span>
+            </div>`);
+    }
+
+    if (instMonths > 1) {
+        const monthlyHint = (at.amountType !== 'variable' && Number(at.amount) > 0)
+            ? ` <span class="text-gray-500 font-normal">(월 약 ${getAtInstallmentSliceAmount(at.amount, instMonths, 2).toLocaleString()}원)</span>`
+            : '';
+        paymentRows.push(`
+            <div class="flex justify-between items-start gap-2">
+                <span class="text-gray-500 shrink-0">할부 설정</span>
+                <span class="font-bold text-pink-700 text-right">기본 ${instMonths}개월 할부${monthlyHint}</span>
+            </div>`);
+    }
+
+    if (preInfo) {
+        const preDayLabel = preInfo.day === 31 ? '말일' : `${preInfo.day}일`;
+        paymentRows.push(`
+            <div class="flex justify-between items-start gap-2 pt-1.5 border-t border-gray-100">
+                <span class="text-blue-700 font-bold shrink-0">사전이체</span>
+                <div class="text-right">
+                    <div class="font-bold text-blue-800">${getAtAssetLabelHtml(preInfo.fromId)} → ${getAtAssetLabelHtml(preInfo.targetId)}</div>
+                    <div class="text-[10px] text-gray-500 mt-0.5">매월 ${preDayLabel} (지정일 고정)</div>
+                </div>
+            </div>`);
+    }
+
+    // 켜져 있는 체크 옵션만 뱃지로 수집 (미체크 옵션 숨김)
+    const activeOptionBadges = [];
+    if (at.shiftBusinessDay) {
+        activeOptionBadges.push(`<span class="px-2 py-0.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 font-bold text-[10px]">주말·공휴일 다음 영업일 이동</span>`);
+    }
+    if (isTr && at.includeInExpense) {
+        activeOptionBadges.push(`<span class="px-2 py-0.5 rounded-lg bg-purple-100 text-purple-700 border border-purple-200 font-bold text-[10px]">지출 분석(고정비)에 포함</span>`);
+    }
+    if (preInfo) {
+        activeOptionBadges.push(`<span class="px-2 py-0.5 rounded-lg bg-blue-100 text-blue-800 border border-blue-200 font-bold text-[10px]">사전 계좌이동 자동 연동</span>`);
+    }
+    if (instMonths > 1) {
+        activeOptionBadges.push(`<span class="px-2 py-0.5 rounded-lg bg-pink-100 text-pink-800 border border-pink-200 font-bold text-[10px]">신용카드 기본 ${instMonths}개월 할부</span>`);
+    }
+
+    const optionSectionHtml = activeOptionBadges.length > 0 ? `
+        <div class="bg-white p-2.5 rounded-xl border border-gray-200 flex flex-wrap items-center gap-1.5">
+            <span class="text-[10px] font-bold text-gray-500 mr-1 shrink-0">적용된 옵션</span>
+            ${activeOptionBadges.join('')}
+        </div>` : '';
+
+    const closedWarningHtml = closedNames.length > 0 ? `
+        <div class="bg-rose-50/70 p-2.5 rounded-xl border border-rose-200 text-[11px] text-rose-700">
+            <span class="font-bold">해지된 자산 연결 확인:</span> ${escHtml(closedNames.join(', '))} — [수정]에서 사용 중인 계좌·카드로 변경해 주세요.
+        </div>` : '';
+
+    const memoSectionHtml = at.note ? `
+        <div class="bg-white p-2.5 rounded-xl border border-amber-200 text-[11px] text-gray-700 flex items-start gap-2">
+            <span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px] shrink-0">비고·메모</span>
+            <span class="leading-relaxed break-words flex-1">${escHtml(at.note)}</span>
+        </div>` : '';
+
+    return `
+        <div class="p-3 bg-amber-50/50 space-y-2.5 text-xs">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                <!-- 1. 기본 · 분류 정보 -->
+                <div class="bg-white p-3 rounded-xl border border-gray-200 space-y-1.5">
+                    <div class="text-[10px] font-bold text-amber-800 pb-1 border-b border-gray-100">기본 · 분류 정보</div>
+                    <div class="flex justify-between items-center gap-2">
+                        <span class="text-gray-500 shrink-0">사용자 · 상태</span>
+                        <span class="flex items-center gap-1">${getOwnerBadgeHtml(at.user)}<span class="px-1.5 py-0.5 rounded font-bold text-[10px] ${statusCls}">${statusText}</span></span>
+                    </div>
+                    <div class="flex justify-between items-center gap-2">
+                        <span class="text-gray-500 shrink-0">구분</span>
+                        <span class="font-bold text-gray-800">${escHtml(at.type)}${behaviorMeta ? ` <span class="text-[10px] text-gray-400 font-normal">(${behaviorMeta.text})</span>` : ''}</span>
+                    </div>
+                    <div class="flex justify-between items-start gap-2">
+                        <span class="text-gray-500 shrink-0">분류</span>
+                        <span class="text-right">${formatCatPathHtml(at.catMain, at.catSub, 'font-bold text-gray-800', 'font-medium text-gray-600', 'text-gray-400 mx-1')}</span>
+                    </div>
+                    <div class="flex justify-between items-start gap-2 pt-1 border-t border-gray-100">
+                        <span class="text-gray-500 shrink-0">금액 기준</span>
+                        <span class="text-right">${amountDetailHtml}</span>
+                    </div>
+                </div>
+
+                <!-- 2. 결제 · 출금 설정 -->
+                <div class="bg-white p-3 rounded-xl border border-gray-200 space-y-1.5">
+                    <div class="text-[10px] font-bold text-blue-800 pb-1 border-b border-gray-100">결제 · 출금 설정</div>
+                    ${paymentRows.join('')}
+                </div>
+
+                <!-- 3. 주기 · 기간 정보 -->
+                <div class="bg-white p-3 rounded-xl border border-gray-200 space-y-1.5">
+                    <div class="text-[10px] font-bold text-orange-800 pb-1 border-b border-gray-100">주기 · 기간 정보</div>
+                    <div class="flex justify-between items-start gap-2">
+                        <span class="text-gray-500 shrink-0">납부 주기</span>
+                        <span class="font-bold text-gray-800 text-right">${escHtml(cycleDetailText)}</span>
+                    </div>
+                    <div class="flex justify-between items-center gap-2">
+                        <span class="text-gray-500 shrink-0">결제 · 납부일</span>
+                        <span class="font-bold text-gray-800">매월 ${escHtml(dayLabel)}</span>
+                    </div>
+                    <div class="flex justify-between items-center gap-2">
+                        <span class="text-gray-500 shrink-0">적용 기간</span>
+                        <span class="font-bold text-gray-800">${escHtml(periodText)}</span>
+                    </div>
+                </div>
+            </div>
+            ${optionSectionHtml}
+            ${closedWarningHtml}
+            ${memoSectionHtml}
+        </div>`;
+}
+
 function renderAtMasterList() {
     const groupedWrap = document.getElementById('atMasterGroupedList');
     const toggleAllBtn = document.getElementById('atMasterToggleAllBtn');
@@ -1819,6 +2015,7 @@ function renderAtMasterList() {
     groupedWrap.innerHTML = groups.map(g => {
         const isOpen = !!keyword || !!atMasterExpandedUsers[g.owner];
         const escOwner = g.owner.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        const allDetailsOpenInGroup = g.items.length > 0 && g.items.every(at => atMasterExpandedDetailIds.has(at.id));
 
         const expCnt = g.items.filter(x => getTypeBehavior(x.type) === 'expense').length;
         const trCnt = g.items.filter(x => {
@@ -1832,7 +2029,16 @@ function renderAtMasterList() {
         if (incCnt > 0) summaryParts.push(`수입 ${incCnt}`);
         const summaryText = summaryParts.join(' · ');
 
+        const detailControlBarHtml = `
+            <div class="px-3.5 py-2 bg-gray-50 border-t border-gray-200 flex flex-wrap justify-between items-center gap-2 text-[11px]">
+                <span class="text-gray-500">항목을 클릭하면 등록된 설정 전체를 아래에서 바로 확인할 수 있습니다.</span>
+                <button type="button" onclick="toggleAllAtMasterDetailsInOwner('${escOwner}')" class="px-2.5 py-1 bg-white hover:bg-amber-50 border border-gray-200 text-gray-700 rounded-lg font-bold whitespace-nowrap shrink-0">
+                    ${allDetailsOpenInGroup ? '상세 모두 접기 ▲' : '상세 모두 펼치기 ▼'}
+                </button>
+            </div>`;
+
         const bodyHtml = isOpen ? `
+            ${detailControlBarHtml}
             <div class="hidden md:block border-t border-gray-200 overflow-x-auto">
                 <table class="w-full text-left border-collapse text-xs">
                     <thead class="bg-gray-50 text-gray-500 border-b border-gray-200">
@@ -1847,14 +2053,17 @@ function renderAtMasterList() {
                     </thead>
                     <tbody class="divide-y divide-gray-100">
                         ${g.items.map(at => {
+                            const escId = String(at.id).replace(/'/g, "\\'");
+                            const isDetailOpen = atMasterExpandedDetailIds.has(at.id);
                             const isEnded = !!(at.endYM && at.endYM < nowYM);
                             const isPaused = (at.active === false);
                             const b = getTypeBehavior(at.type);
                             const isTr = (b === 'transfer' || b === 'voucher');
                             const methodHtml = isTr ? `${getAtAssetLabelHtml(at.method)} → ${getAtAssetLabelHtml(at.targetAsset)}` : getAtAssetLabelHtml(at.method);
                             const preInfo = getPreTransferInfoForAt(at);
+                            const monthsArr = Array.isArray(at.months) ? at.months : (Array.isArray(at.specificMonths) ? at.specificMonths : []);
                             const cycleLabel = at.cycleType === 'specific'
-                                ? `${(at.months || []).map(m => m + '월').join(', ')} (${at.dayOfMonth}일)`
+                                ? `${monthsArr.map(m => m + '월').join(', ')} (${at.dayOfMonth}일)`
                                 : `매월 ${at.dayOfMonth === 31 ? '말일' : at.dayOfMonth + '일'}`;
                             const statusBadge = isEnded
                                 ? `<span class="px-1.5 py-0.5 rounded bg-gray-200 text-gray-600 font-bold text-[10px]">종료됨</span>`
@@ -1868,9 +2077,23 @@ function renderAtMasterList() {
                             const closedWarnBadge = (!isPaused && !isEnded && isAtUsingClosedAsset(at))
                                 ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 font-bold whitespace-nowrap">해지 자산 확인</span>` : '';
 
+                            const rowHighlightCls = isDetailOpen
+                                ? 'bg-amber-50/50 border-l-4 border-l-amber-400'
+                                : 'hover:bg-amber-50/40';
+
+                            const detailRowHtml = isDetailOpen ? `
+                                <tr class="border-l-4 border-l-amber-400">
+                                    <td colspan="6" class="p-0 border-t border-amber-200">${buildAtMasterDetailHtml(at, nowYM)}</td>
+                                </tr>` : '';
+
                             return `
-                                <tr class="hover:bg-orange-50/30 ${isPaused || isEnded ? 'opacity-60' : ''}">
-                                    <td class="py-2.5 px-3 whitespace-nowrap">${statusBadge}</td>
+                                <tr onclick="toggleAtMasterItemDetail('${escId}')" class="cursor-pointer transition ${rowHighlightCls} ${isPaused || isEnded ? 'opacity-65' : ''}">
+                                    <td class="py-2.5 px-3 whitespace-nowrap">
+                                        <div class="flex items-center gap-1.5">
+                                            <span class="text-[10px] font-bold ${isDetailOpen ? 'text-amber-700' : 'text-gray-400'}">${isDetailOpen ? '▴' : '▾'}</span>
+                                            ${statusBadge}
+                                        </div>
+                                    </td>
                                     <td class="py-2.5 px-3">
                                         <div class="flex items-center gap-1.5 flex-wrap">
                                             <span class="font-bold text-gray-800">${escHtml(at.name)}</span>
@@ -1878,7 +2101,7 @@ function renderAtMasterList() {
                                             ${closedWarnBadge}${preBadge}${incBadge}
                                         </div>
                                         <div class="text-[10px] text-gray-400 mt-0.5">${escHtml(at.type)} (${formatCatPathHtml(at.catMain, at.catSub, 'font-bold text-gray-600', 'font-normal text-gray-400', 'text-gray-300 font-normal mx-0.5')})</div>
-                                        ${at.note ? `<div class="text-[10px] text-amber-800 mt-0.5">메모: ${escHtml(at.note)}</div>` : ''}
+                                        ${!isDetailOpen && at.note ? `<div class="text-[10px] text-amber-800 mt-0.5 truncate max-w-[240px]">메모: ${escHtml(at.note)}</div>` : ''}
                                     </td>
                                     <td class="py-2.5 px-3 text-gray-600 whitespace-nowrap">
                                         <div>${cycleLabel}</div>
@@ -1891,26 +2114,30 @@ function renderAtMasterList() {
                                     <td class="py-2.5 px-3 text-right font-bold whitespace-nowrap">
                                         ${at.amountType === 'variable' ? `<span class="text-purple-700">변동 (전년동월)</span>` : `${Number(at.amount).toLocaleString()}원`}
                                     </td>
-                                    <td class="py-2.5 px-3 text-center whitespace-nowrap space-x-1">
-                                        <button onclick="toggleAtActive('${at.id}')" class="px-2 py-0.5 bg-amber-50 hover:bg-amber-100 rounded text-amber-800 font-bold">${isPaused ? '재개' : '중지'}</button>
-                                        <button onclick="startEditAt('${at.id}')" class="px-2 py-0.5 bg-gray-100 hover:bg-gray-200 rounded text-gray-700 font-bold">수정</button>
-                                        <button onclick="deleteAt('${at.id}')" class="px-2 py-0.5 bg-red-50 hover:bg-red-100 rounded text-red-600 font-bold">삭제</button>
+                                    <td class="py-2.5 px-3 text-center whitespace-nowrap space-x-1" onclick="event.stopPropagation()">
+                                        <button onclick="toggleAtActive('${escId}')" class="px-2 py-0.5 bg-amber-50 hover:bg-amber-100 rounded text-amber-800 font-bold">${isPaused ? '재개' : '중지'}</button>
+                                        <button onclick="startEditAt('${escId}')" class="px-2 py-0.5 bg-gray-100 hover:bg-gray-200 rounded text-gray-700 font-bold">수정</button>
+                                        <button onclick="deleteAt('${escId}')" class="px-2 py-0.5 bg-red-50 hover:bg-red-100 rounded text-red-600 font-bold">삭제</button>
                                     </td>
-                                </tr>`;
+                                </tr>
+                                ${detailRowHtml}`;
                         }).join('')}
                     </tbody>
                 </table>
             </div>
             <div class="md:hidden border-t border-gray-200 p-3 space-y-2 bg-gray-50">
                 ${g.items.map(at => {
+                    const escId = String(at.id).replace(/'/g, "\\'");
+                    const isDetailOpen = atMasterExpandedDetailIds.has(at.id);
                     const isEnded = !!(at.endYM && at.endYM < nowYM);
                     const isPaused = (at.active === false);
                     const b = getTypeBehavior(at.type);
                     const isTr = (b === 'transfer' || b === 'voucher');
                     const methodHtml = isTr ? `${getAtAssetLabelHtml(at.method)} → ${getAtAssetLabelHtml(at.targetAsset)}` : getAtAssetLabelHtml(at.method);
                     const preInfo = getPreTransferInfoForAt(at);
+                    const monthsArr = Array.isArray(at.months) ? at.months : (Array.isArray(at.specificMonths) ? at.specificMonths : []);
                     const cycleLabel = at.cycleType === 'specific'
-                        ? `${(at.months || []).map(m => m + '월').join(', ')} (${at.dayOfMonth}일)`
+                        ? `${monthsArr.map(m => m + '월').join(', ')} (${at.dayOfMonth}일)`
                         : `매월 ${at.dayOfMonth === 31 ? '말일' : at.dayOfMonth + '일'}`;
                     const statusBadge = isEnded
                         ? `<span class="px-1.5 py-0.5 rounded bg-gray-200 text-gray-600 font-bold text-[10px] shrink-0 whitespace-nowrap">종료됨</span>`
@@ -1927,28 +2154,42 @@ function renderAtMasterList() {
                         ? `<span class="text-purple-700 font-bold text-xs whitespace-nowrap">변동 (전년동월)</span>`
                         : `<span class="font-bold text-sm text-gray-800 whitespace-nowrap">${Number(at.amount).toLocaleString()}원</span>`;
 
+                    const cardBorderCls = isDetailOpen
+                        ? 'border-amber-300 border-l-4 border-l-amber-400 shadow-sm'
+                        : 'border-gray-200';
+
                     return `
-                        <div class="bg-white p-3.5 rounded-2xl border border-gray-200 space-y-2 text-xs ${isPaused || isEnded ? 'opacity-60' : ''}">
-                            <div class="flex justify-between items-start gap-2">
-                                <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
-                                    ${statusBadge}
-                                    <span class="font-bold text-sm text-gray-800 truncate">${escHtml(at.name)}</span>
-                                    ${Number(at.installmentMonths) > 1 ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-pink-100 text-pink-800 font-bold whitespace-nowrap">${at.installmentMonths}개월</span>` : ''}
-                                    ${closedWarnBadge}${preBadge}${incBadge}
+                        <div onclick="toggleAtMasterItemDetail('${escId}')" class="bg-white rounded-2xl border overflow-hidden text-xs cursor-pointer transition ${cardBorderCls} ${isPaused || isEnded ? 'opacity-65' : ''}">
+                            <div class="p-3.5 space-y-2">
+                                <div class="flex justify-between items-start gap-2">
+                                    <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                        ${statusBadge}
+                                        <span class="font-bold text-sm text-gray-800 truncate">${escHtml(at.name)}</span>
+                                        ${Number(at.installmentMonths) > 1 ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-pink-100 text-pink-800 font-bold whitespace-nowrap">${at.installmentMonths}개월</span>` : ''}
+                                        ${closedWarnBadge}${preBadge}${incBadge}
+                                    </div>
+                                    <div class="flex items-center gap-1.5 shrink-0">
+                                        ${amtHtml}
+                                        <span class="text-[11px] font-bold ${isDetailOpen ? 'text-amber-700' : 'text-gray-400'}">${isDetailOpen ? '▴' : '▾'}</span>
+                                    </div>
                                 </div>
-                                <div class="shrink-0">${amtHtml}</div>
+                                ${!isDetailOpen ? `
+                                    <div class="text-[11px] text-gray-500 space-y-0.5">
+                                        <div>${escHtml(at.type)} (${formatCatPathHtml(at.catMain, at.catSub, 'font-bold text-gray-700', 'font-normal text-gray-500', 'text-gray-400 font-normal mx-1')})</div>
+                                        <div><b class="text-gray-700">${cycleLabel}</b> · ${at.startYM || '-'} ~ ${at.endYM || '무기한'}${at.shiftBusinessDay ? ' · 영업일' : ''}</div>
+                                        <div class="truncate">수단: ${methodHtml}</div>
+                                        ${preInfo ? `<div class="text-blue-700 font-bold truncate">사전이체: ${getAtAssetLabelHtml(preInfo.fromId)} → ${getAtAssetLabelHtml(preInfo.targetId)}</div>` : ''}
+                                        ${at.note ? `<div class="text-amber-800 bg-amber-50/70 border border-amber-100 rounded-lg px-2 py-0.5 mt-1 truncate">메모: ${escHtml(at.note)}</div>` : ''}
+                                    </div>` : ''}
                             </div>
-                            <div class="text-[11px] text-gray-500 space-y-0.5">
-                                <div>${escHtml(at.type)} (${formatCatPathHtml(at.catMain, at.catSub, 'font-bold text-gray-700', 'font-normal text-gray-500', 'text-gray-400 font-normal mx-1')})</div>
-                                <div><b class="text-gray-700">${cycleLabel}</b> · ${at.startYM || '-'} ~ ${at.endYM || '무기한'}${at.shiftBusinessDay ? ' · 영업일' : ''}</div>
-                                <div class="truncate">수단: ${methodHtml}</div>
-                                ${preInfo ? `<div class="text-blue-700 font-bold truncate">사전이체: ${getAtAssetLabelHtml(preInfo.fromId)} → ${getAtAssetLabelHtml(preInfo.targetId)}</div>` : ''}
-                                ${at.note ? `<div class="text-amber-800 bg-amber-50/70 border border-amber-100 rounded-lg px-2 py-0.5 mt-1">메모: ${escHtml(at.note)}</div>` : ''}
-                            </div>
-                            <div class="flex justify-end gap-1.5 pt-2 border-t border-gray-100">
-                                <button onclick="toggleAtActive('${at.id}')" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 rounded-lg text-amber-800 font-bold text-[11px] whitespace-nowrap">${isPaused ? '재개' : '중지'}</button>
-                                <button onclick="startEditAt('${at.id}')" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg text-gray-700 font-bold text-[11px] whitespace-nowrap">수정</button>
-                                <button onclick="deleteAt('${at.id}')" class="px-2.5 py-1 bg-red-50 hover:bg-red-100 rounded-lg text-red-600 font-bold text-[11px] whitespace-nowrap">삭제</button>
+                            ${isDetailOpen ? `<div class="border-t border-amber-200">${buildAtMasterDetailHtml(at, nowYM)}</div>` : ''}
+                            <div class="px-3.5 py-2 flex justify-between items-center gap-1.5 border-t border-gray-100 bg-white" onclick="event.stopPropagation()">
+                                <button type="button" onclick="toggleAtMasterItemDetail('${escId}')" class="text-[11px] font-bold ${isDetailOpen ? 'text-amber-700' : 'text-gray-400'} whitespace-nowrap">${isDetailOpen ? '상세 접기 ▴' : '상세 보기 ▾'}</button>
+                                <div class="flex items-center gap-1.5">
+                                    <button onclick="toggleAtActive('${escId}')" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 rounded-lg text-amber-800 font-bold text-[11px] whitespace-nowrap">${isPaused ? '재개' : '중지'}</button>
+                                    <button onclick="startEditAt('${escId}')" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-lg text-gray-700 font-bold text-[11px] whitespace-nowrap">수정</button>
+                                    <button onclick="deleteAt('${escId}')" class="px-2.5 py-1 bg-red-50 hover:bg-red-100 rounded-lg text-red-600 font-bold text-[11px] whitespace-nowrap">삭제</button>
+                                </div>
                             </div>
                         </div>`;
                 }).join('')}
